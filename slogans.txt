@@ -1,0 +1,19 @@
+# One slogan per line. Lines starting with # are ignored.
+# Edit this file any time - changes show up on the next page change, no restart needed.
+# On the NAS this file lives in the data folder (data/slogans.txt).
+Wir sind jung und machen Geld
+Wir sind hungrig und machen Umsatz.
+Machen ist wie wollen, nur krasser.
+Nicht denken, machen.
+Erfolg hat drei Buchstaben: Tun
+Wir arbeiten hart, damit das Konto es leicht hat.
+Heute investieren, morgen kassieren.
+Heute anfangen, morgen staunen.
+Geduld ist auch eine Position.
+Grün ist schön, gelernt ist besser.
+Wer seine Fehler teilt, macht sie nur einmal.
+Heute Chart, morgen Cash.
+Rot ist nur Feedback in anderer Farbe.
+Vergleichen heisst verbessern.
+Ruhe im Kopf, Gewinn im Depot.
+

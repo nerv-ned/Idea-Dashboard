@@ -1,0 +1,11 @@
+# Runtime data: accounts, password hashes, uploads, personal slogans
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Local secrets / settings (invite code etc.) - never commit
+local-settings.bat
+.env
+
+node_modules/

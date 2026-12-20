@@ -1,2 +1,38 @@
-# Idea-Dashboard
-Share your Ideas/projects etc with friends
+# Trading Notes
+
+Self-hosted mini-Notion for sharing trading ideas, results and EA files with friends.
+No npm dependencies. One container, data in one folder (SQLite + uploads).
+
+## Features
+- Accounts (first account = admin), sign-up protected by an invite code
+- Start page shows your sites and your friends' sites
+- Each user can create unlimited mini sites, each with multiple pages
+- Block editor: text, headings, bullets, to-dos, quotes, callouts, code, dividers, results tables (paste from Excel), images, file uploads (.ex5, .mq5, .set, .zip, .pdf ...)
+- Type `/` in an empty block for the block menu; drag/drop or paste images and files onto a page
+- Per-site visibility: all friends / only me / anyone with the link
+- Autosave
+- Random slogans in the header: one per line in `slogans.txt` (on the NAS: `data/slogans.txt`), picked at random on every page change
+
+## Install on QNAP (Container Station)
+1. Copy this whole folder to the NAS, e.g. `/share/Container/tradingnotes/`.
+2. Edit `docker-compose.yml`: change `INVITE_CODE`, and the port if 8085 is taken.
+3. Container Station → **Applications → Create** → paste the compose file (or choose the folder) → name `tradingnotes` → Create.
+   (Or via SSH: `cd /share/Container/tradingnotes && docker compose up -d --build`)
+4. Open `http://NAS-IP:8085`, sign up first (you become admin), then send friends the link + invite code.
+
+## Sharing with friends outside your home network
+- Easiest/safest: Tailscale on the NAS and your friends' devices, or a QNAP myQNAPcloud link.
+- Or port-forward + HTTPS via a reverse proxy (QNAP's built-in or Caddy/Nginx Proxy Manager), then set `COOKIE_SECURE: "1"`.
+- Do not expose plain HTTP to the internet: passwords would travel unencrypted.
+
+## Slogans
+Edit `data/slogans.txt` (created from `slogans.txt` on first start). One slogan per line, `#` = comment. No restart needed.
+
+## Backup
+Copy the `data/` folder (contains `app.db` and `uploads/`).
+
+## Test on your PC first (Windows)
+Double-click `start.bat` (or `index.html`, which tells you to). It starts the server and opens http://localhost:3000. Data goes to the `data` folder – delete it to start fresh before moving to the NAS.
+
+## Run without Docker
+Node 22.13+ : `node server.js` (env: `PORT`, `DATA_DIR`, `INVITE_CODE`, `MAX_UPLOAD_MB`).

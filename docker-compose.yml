@@ -1,0 +1,13 @@
+services:
+  tradingnotes:
+    build: .
+    container_name: tradingnotes
+    restart: unless-stopped
+    ports:
+      - "8085:3000"            # open http://NAS-IP:8085
+    environment:
+      INVITE_CODE: "change-me-please"   # friends need this code to sign up
+      MAX_UPLOAD_MB: "200"
+      COOKIE_SECURE: "0"                # set to "1" only if you serve it over HTTPS
+    volumes:
+      - ./data:/data                    # database + uploaded files live here (back this up!)
