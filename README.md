@@ -15,10 +15,10 @@ No npm dependencies. One container, data in one folder (SQLite + uploads).
 
 ## Install on QNAP (Container Station)
 1. Copy this whole folder to the NAS, e.g. `/share/Container/tradingnotes/`.
-2. Edit `docker-compose.yml`: change `INVITE_CODE`, and the port if 8085 is taken.
+2. Set a new random `INVITE_CODE` in a private `.env` file next to the compose file (or in Container Station). Replace any previously published code. Change the port if 8085 is taken.
 3. Container Station → **Applications → Create** → paste the compose file (or choose the folder) → name `tradingnotes` → Create.
    (Or via SSH: `cd /share/Container/tradingnotes && docker compose up -d --build`)
-4. Open `http://NAS-IP:8085`, sign up first (you become admin), then send friends the link + invite code.
+4. Open `http://NAS-IP:8085`, sign up first with the code (you become admin), then send friends the link + invite code.
 
 ## Sharing with friends outside your home network
 - Easiest/safest: Tailscale on the NAS and your friends' devices, or a QNAP myQNAPcloud link.
@@ -32,7 +32,7 @@ Edit `data/slogans.txt` (created from `slogans.txt` on first start). One slogan 
 Copy the `data/` folder (contains `app.db` and `uploads/`).
 
 ## Test on your PC first (Windows)
-Double-click `start.bat` (or `index.html`, which tells you to). It starts the server and opens http://localhost:3000. Data goes to the `data` folder – delete it to start fresh before moving to the NAS.
+First set `INVITE_CODE` in `local-settings.bat` as shown in `start.bat`. Double-click `start.bat` (or `index.html`, which tells you to). It starts the server and opens http://localhost:3000. Data goes to the `data` folder – delete it to start fresh before moving to the NAS.
 
 ## Run without Docker
-Node 22.13+ : `node server.js` (env: `PORT`, `DATA_DIR`, `INVITE_CODE`, `MAX_UPLOAD_MB`).
+Node 22.13+ with `INVITE_CODE` set in the environment. Run `node server.js` (env: `PORT`, `DATA_DIR`, `INVITE_CODE`, `MAX_UPLOAD_MB`).

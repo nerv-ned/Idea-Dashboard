@@ -13,6 +13,10 @@ rem Private settings (not published to GitHub). Create local-settings.bat with l
 rem   set INVITE_CODE=your-secret-code
 rem   set COOKIE_SECURE=1
 if exist "%~dp0local-settings.bat" call "%~dp0local-settings.bat"
+if not defined INVITE_CODE (
+  echo Set INVITE_CODE in local-settings.bat first.
+  pause & exit /b 1
+)
 echo.
 echo  Trading Notes starting on http://localhost:%PORT%
 echo  Test data is stored in the "data" folder next to this file.

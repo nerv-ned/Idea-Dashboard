@@ -8,7 +8,8 @@ const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const INVITE_CODE = process.env.INVITE_CODE || '';          // required to sign up (empty = anyone can)
+const INVITE_CODE = process.env.INVITE_CODE;
+if (!INVITE_CODE?.trim()) throw new Error('Set a private INVITE_CODE before starting Trading Notes');
 const MAX_UPLOAD = (+process.env.MAX_UPLOAD_MB || 200) * 1024 * 1024;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === '1';    // set to 1 when served via HTTPS
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -93,7 +94,7 @@ async function api(req, res, url) {
     if (p === '/api/register') {
       if (pw.length < 6) return fail(res, 400, 'Password needs at least 6 characters');
       const first = !q1('SELECT 1 x FROM users');
-      if (INVITE_CODE && !first && b.invite !== INVITE_CODE) { noteTry(key); return fail(res, 403, 'Wrong invite code'); }
+      if (b.invite !== INVITE_CODE) { noteTry(key); return fail(res, 403, 'Wrong invite code'); }
       if (q1('SELECT 1 x FROM users WHERE username=?', username)) return fail(res, 409, 'Username taken');
       uid = Number(run('INSERT INTO users(username,pass,is_admin,created) VALUES(?,?,?,?)', username, hash(pw), first ? 1 : 0, now()).lastInsertRowid);
     } else {

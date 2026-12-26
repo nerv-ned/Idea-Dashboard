@@ -39,3 +39,16 @@ test('ten login failures affect only the same account behind a shared proxy', as
   await request('POST', 'login', credentials('Jo'));
   await register('Kim');
 });
+
+test('a private invite is required at startup and for every account, including the first', async t => {
+  const { request, register, env } = await portal(t);
+  const result = spawnSync(process.execPath, ['server.js'], {
+    env: { ...env, INVITE_CODE: '  ' }, encoding: 'utf8', windowsHide: true, timeout: 3000
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /INVITE_CODE/);
+  const missing = { ...credentials('Sam'), invite: undefined };
+  await request('POST', 'register', missing, '', 403);
+  await register('Alex');
+  await request('POST', 'register', missing, '', 403);
+});
