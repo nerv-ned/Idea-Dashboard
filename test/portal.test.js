@@ -93,3 +93,16 @@ test('invalid blocks cannot replace a readable page or its title', async t => {
   assert.equal(data.title, 'Home');
   assert.deepEqual(data.blocks, [text, table]);
 });
+
+test('private sites stay off other lists but admins can open and edit them', async t => {
+  const { request, register } = await portal(t);
+  const admin = await register('Alex');
+  const owner = await register('Jo');
+  const friend = await register('Kim');
+  const { data: site } = await request('POST', 'sites', {}, owner);
+  const path = 'sites/' + site.id;
+  await request('PATCH', path, { visibility: 'private' }, owner);
+  await request('GET', path, undefined, friend, 403);
+  assert.deepEqual((await request('GET', 'sites', undefined, admin)).data, []);
+  assert.equal((await request('GET', path, undefined, admin)).data.site.editable, true);
+});

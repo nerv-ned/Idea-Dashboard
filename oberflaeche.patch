@@ -1,0 +1,13 @@
+diff --git a/public/app.js b/public/app.js
+index c07bb5e..631e456 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -143,7 +143,7 @@ function detailsDialog(site) {
+     { name: 'description', label: 'Short description (shown on the card)', placeholder: 'What is the idea in one sentence?', value: site.description, max: 300 },
+     { name: '_n', label: '', note: 'Optional stats that don\'t depend on the backtest period. Leave empty if unknown, edit any time.' },
+     ...STATS.map(([k, l, ph]) => ({ name: 'stat_' + k, label: l, value: s[k] || '', placeholder: 'e.g. ' + ph, half: true, max: 20 })),
+-    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Only me'], ['public', 'Anyone with the link']] }]);
++    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Private (you and the admin can view and edit)'], ['public', 'Anyone with the link']] }]);
+ }
+ const packDetails = (r) => ({ ...r, stats: Object.fromEntries(STATS.map(([k]) => [k, r['stat_' + k]])) });
+ 

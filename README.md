@@ -9,7 +9,7 @@ No npm dependencies. One container, data in one folder (SQLite + uploads).
 - Each user can create unlimited mini sites, each with multiple pages
 - Block editor: text, headings, bullets, to-dos, quotes, callouts, code, dividers, results tables (paste from Excel), images, file uploads (.ex5, .mq5, .set, .zip, .pdf ...)
 - Type `/` in an empty block for the block menu; drag/drop or paste images and files onto a page
-- Per-site visibility: all friends / only me / anyone with the link
+- Per-site visibility: all friends / private (owner and admin can view and edit) / anyone with the link
 - Autosave
 - Random slogans in the header: one per line in `slogans.txt` (on the NAS: `data/slogans.txt`), picked at random on every page change
 
