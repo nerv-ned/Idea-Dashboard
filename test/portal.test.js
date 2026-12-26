@@ -74,3 +74,22 @@ test('backup captures committed WAL changes, uploads and slogans in a new direct
     assert.deepEqual(fs.readFileSync(dest + rel), fs.readFileSync(dir + rel));
   }
 });
+
+test('invalid blocks cannot replace a readable page or its title', async t => {
+  const { request, register } = await portal(t);
+  const cookie = await register('Alex');
+  const { data: site } = await request('POST', 'sites', {}, cookie);
+  const { data: { pages } } = await request('GET', 'sites/' + site.id, undefined, cookie);
+  const path = 'pages/' + pages[0].id;
+  const text = { id: 'one', type: 'text', text: 'Keep me' };
+  const table = { id: 'two', type: 'table', rows: [['Profit', '3']] };
+  await request('PUT', path, { blocks: [text, table] }, cookie);
+  for (const blocks of [null, {}, [null], [1], [text, text], [{ ...text, text: {} }],
+    [{ ...text, type: 'unknown' }], [{ ...table, rows: [] }], [{ ...table, rows: [[null]] }],
+    [{ id: 'three', type: 'file' }]]) {
+    await request('PUT', path, { blocks, title: 'Discard' }, cookie, 400);
+  }
+  const { data } = await request('GET', path, undefined, cookie);
+  assert.equal(data.title, 'Home');
+  assert.deepEqual(data.blocks, [text, table]);
+});

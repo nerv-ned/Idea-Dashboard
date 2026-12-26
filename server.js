@@ -74,6 +74,24 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const INLINE_OK = /^image\/(png|jpe?g|gif|webp|avif|bmp)$|^application\/pdf$|^text\/plain$/;
 const CSP = "default-src 'self'; script-src 'self' 'sha256-GoWq4+3lEVD9JewoBxUB+NIGyrgZjp+H7ze8erbWP5c='; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'";
 
+// Keep the shapes used by the editor, including plain string cells in tables.
+const textTypes = new Set(['text', 'h1', 'h2', 'h3', 'bullet', 'todo', 'quote', 'callout', 'code']);
+function validBlock(b) {
+  if (!b || typeof b.id !== 'string' || !/^[\w-]{1,64}$/.test(b.id)) return false;
+  if (b.done !== undefined && typeof b.done !== 'boolean') return false;
+  if (b.type === 'image' || b.type === 'file') {
+    if (typeof b.file !== 'string' || !/^[a-f0-9]{32}$/.test(b.file)) return false;
+    return b.type === 'image' ? typeof (b.caption ?? '') === 'string'
+      : typeof b.name === 'string' && Number.isSafeInteger(b.size) && b.size >= 0;
+  }
+  if (b.file !== undefined) return false;
+  if (textTypes.has(b.type)) return typeof b.text === 'string';
+  if (b.type === 'divider') return true;
+  return b.type === 'table' && Array.isArray(b.rows) && b.rows.length > 0 &&
+    b.rows.every(row => Array.isArray(row) && row.length > 0 &&
+      row.length === b.rows[0].length && row.every(cell => typeof cell === 'string'));
+}
+
 // ---------- routes ----------
 async function api(req, res, url) {
   const user = userFrom(req);
@@ -173,13 +191,18 @@ async function api(req, res, url) {
     if (!canView(site, user)) return fail(res, site ? 403 : 404, site ? 'Private site' : 'Not found');
     if (m === 'GET') {
       const have = new Set(q('SELECT id FROM files WHERE site_id=?', site.id).map((f) => f.id));
-      const blocks = JSON.parse(page.blocks).filter((b) => !b.file || have.has(b.file));
+      const blocks = JSON.parse(page.blocks).filter((b) => validBlock(b) && (!b.file || have.has(b.file)));
       return send(res, 200, { ...page, blocks, editable: !!canEdit(site, user) });
     }
     if (!canEdit(site, user)) return fail(res, 403, 'Not yours');
     if (m === 'PUT') {
       const b = await readJson(req);
-      const blocks = Array.isArray(b.blocks) ? b.blocks : JSON.parse(page.blocks);
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return fail(res, 400, 'Invalid page');
+      const blocks = b.blocks === undefined ? JSON.parse(page.blocks) : b.blocks;
+      if (!Array.isArray(blocks) || !blocks.every(validBlock) ||
+          new Set(blocks.map(block => block.id)).size !== blocks.length) {
+        return fail(res, 400, 'Invalid page blocks');
+      }
       run('UPDATE pages SET title=?,icon=?,blocks=?,updated=? WHERE id=?', String(b.title ?? page.title).slice(0, 100), String(b.icon ?? page.icon).slice(0, 8), JSON.stringify(blocks), now(), page.id);
       run('UPDATE sites SET updated=? WHERE id=?', now(), site.id);
       return send(res, 200, { ok: 1 });
