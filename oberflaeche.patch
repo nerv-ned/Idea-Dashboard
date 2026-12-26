@@ -1,5 +1,5 @@
 diff --git a/public/app.js b/public/app.js
-index c07bb5e..ac44656 100644
+index c07bb5e..32b4c6c 100644
 --- a/public/app.js
 +++ b/public/app.js
 @@ -48,7 +48,7 @@ function field(f, inputs) {
@@ -133,6 +133,35 @@ index c07bb5e..ac44656 100644
      statTiles(site.stats, true));
  
    const main = h('div', { class: 'docbox' });
+@@ -226,6 +282,7 @@ async function viewSite(siteId, pageId) {
+ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+   const page = await api('GET', `/api/pages/${pageId}`), edit = page.editable;
+   let blocks = page.blocks, title = page.title, icon = page.icon;
++  const legacy = new Set((page.legacy || []).map(i => blocks[i]));
+   const status = h('div', { class: 'status' }, edit ? 'All changes saved' : '');
+   const save = debounce(async () => {
+     try { await api('PUT', `/api/pages/${pageId}`, { title, icon, blocks }); status.textContent = 'All changes saved'; window.onbeforeunload = null; }
+@@ -263,6 +320,7 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+   };
+ 
+   function renderBlock(b, i) {
++    if (legacy.has(b)) return h('div', { class: 'blk mute' }, 'Older block · preserved, read-only');
+     const ctl = edit ? h('div', { class: 'ctl' },
+       h('button', { title: 'Add block below', onclick: (e) => showMenu(e.currentTarget, typeItems((t) => insertAt(i + 1, t))) }, '＋'),
+       h('button', { title: 'Options', onclick: (e) => showMenu(e.currentTarget, [
+@@ -288,9 +346,9 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+           if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
+             e.preventDefault(); const nb = { id: rid(), type: ['bullet', 'todo'].includes(b.type) && b.text ? b.type : 'text', text: '' }; blocks.splice(i + 1, 0, nb); changed(); draw(nb.id);
+           } else if (e.key === 'Backspace' && !ta.value && blocks.length > 1) {
+-            e.preventDefault(); blocks.splice(i, 1); changed(); draw(blocks[Math.max(0, i - 1)].id, true);
+-          } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && i > 0) { e.preventDefault(); focusBlock(blocks[i - 1].id, true); }
+-          else if (e.key === 'ArrowDown' && ta.selectionEnd === ta.value.length && i < blocks.length - 1) { e.preventDefault(); focusBlock(blocks[i + 1].id); }
++            e.preventDefault(); blocks.splice(i, 1); changed(); draw(blocks[Math.max(0, i - 1)]?.id, true);
++          } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && i > 0) { e.preventDefault(); focusBlock(blocks[i - 1]?.id, true); }
++          else if (e.key === 'ArrowDown' && ta.selectionEnd === ta.value.length && i < blocks.length - 1) { e.preventDefault(); focusBlock(blocks[i + 1]?.id); }
+         });
+         const inner = [];
+         if (b.type === 'todo') inner.push(h('input', { type: 'checkbox', checked: !!b.done, onchange: (e) => { b.done = e.target.checked; changed(); draw(); } }));
 diff --git a/public/style.css b/public/style.css
 index b2717cd..7542f90 100644
 --- a/public/style.css

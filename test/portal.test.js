@@ -185,3 +185,38 @@ test('old sites keep their stats, and optional evidence survives partial updates
   await patch({ evidence: { trades: 12, vsHold: null } });
   assert.deepEqual((await get()).evidence, { kind: 'paper', period: '2025 Q4', costs: false, trades: 12 });
 });
+
+test('08d64ca pages keep unknown and incomplete blocks byte-for-byte through autosave', async t => {
+  const text = { id: 'one', type: 'text', text: 'Original' };
+  const old = [{ id: 'two', type: 'toggle', file: 'legacy', nested: ['Grüsse 📈', 42] },
+    { id: 'three', type: 'h1' }, { type: 'custom' }, null];
+  const raw = JSON.stringify([text, ...old]);
+  const { request, dir } = await portal(t, dir => {
+    const db = new DatabaseSync(dir + '/app.db');
+    try {
+      db.exec(fs.readFileSync(__dirname + '/08d64ca.sql', 'utf8'));
+      db.exec("INSERT INTO users(id,username) VALUES(1,'Sam'); INSERT INTO sessions VALUES('demo',1,9999999999999);");
+      db.exec("INSERT INTO sites(id,owner_id) VALUES('site',1)");
+      db.prepare("INSERT INTO pages(id,site_id,title,blocks) VALUES('old','site','Notes',?)").run(raw);
+    } finally { db.close(); }
+  });
+  const read = async () => (await request('GET', 'pages/old', undefined, 'sid=demo')).data;
+  const save = (blocks, status) => request('PUT', 'pages/old', { blocks, title: 'Edited' }, 'sid=demo', status);
+  const stored = () => {
+    const db = new DatabaseSync(dir + '/app.db', { readOnly: true });
+    try { return db.prepare('SELECT CAST(blocks AS BLOB) AS bytes FROM pages').get().bytes; }
+    finally { db.close(); }
+  };
+  const before = await read();
+  assert.equal(JSON.stringify(before.blocks), raw);
+  assert.deepEqual(before.legacy, [1, 2, 3, 4]);
+  await save(before.blocks);
+  assert.equal(JSON.stringify((await read()).blocks), raw);
+  assert.deepEqual(Buffer.from(stored()), Buffer.from(raw));
+  await save([text], 400);
+  await save([text, ...old, null], 400);
+  await save([text, { ...old[0], nested: [] }, ...old.slice(1)], 400);
+  assert.deepEqual(Buffer.from(stored()), Buffer.from(raw));
+  await save([{ ...text, text: 'Edited' }, ...old]);
+  assert.equal(JSON.stringify((await read()).blocks.slice(1)), JSON.stringify(old));
+});

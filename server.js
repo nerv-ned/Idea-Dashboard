@@ -53,6 +53,7 @@ const send = (res, code, body, headers = {}) => {
 };
 const fail = (res, code, msg) => send(res, code, { error: msg });
 const readJson = (req) => new Promise((ok, no) => {
+  req.setEncoding('utf8');
   let s = '';
   req.on('data', (c) => { s += c; if (s.length > 5e6) { no(new Error('too big')); req.destroy(); } });
   req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { no(e); } });
@@ -103,6 +104,19 @@ function validBlock(b) {
     b.rows.every(row => Array.isArray(row) && row.length > 0 &&
       row.length === b.rows[0].length && row.every(cell => typeof cell === 'string'));
 }
+
+// Older editors could save arbitrary blocks. Show these as read-only, even
+// when their IDs are missing or ambiguous. Never drop them during autosave.
+function legacyIndexes(blocks) {
+  const counts = new Map();
+  for (const b of blocks) counts.set(b?.id, (counts.get(b?.id) || 0) + 1);
+  const indexes = [];
+  blocks.forEach((b, i) => {
+    if (!validBlock(b) || counts.get(b.id) > 1) indexes.push(i);
+  });
+  return indexes;
+}
+const legacyContents = blocks => JSON.stringify(legacyIndexes(blocks).map(i => blocks[i]));
 
 const evidenceFields = {
   kind: v => ['idea', 'backtest', 'paper', 'real'].includes(v),
@@ -260,19 +274,21 @@ async function api(req, res, url) {
     if (!canView(site, user)) return fail(res, site ? 403 : 404, site ? 'Private site' : 'Not found');
     if (m === 'GET') {
       const have = new Set(q('SELECT id FROM files WHERE site_id=?', site.id).map((f) => f.id));
-      const blocks = JSON.parse(page.blocks).filter((b) => validBlock(b) && (!b.file || have.has(b.file)));
-      return send(res, 200, { ...page, blocks, editable: !!canEdit(site, user) });
+      const blocks = JSON.parse(page.blocks).filter((b) => !validBlock(b) || !b.file || have.has(b.file));
+      return send(res, 200, { ...page, blocks, legacy: legacyIndexes(blocks), editable: !!canEdit(site, user) });
     }
     if (!canEdit(site, user)) return fail(res, 403, 'Not yours');
     if (m === 'PUT') {
       const b = await readJson(req);
       if (!b || typeof b !== 'object' || Array.isArray(b)) return fail(res, 400, 'Invalid page');
-      const blocks = b.blocks === undefined ? JSON.parse(page.blocks) : b.blocks;
-      if (!Array.isArray(blocks) || !blocks.every(validBlock) ||
-          new Set(blocks.map(block => block.id)).size !== blocks.length) {
-        return fail(res, 400, 'Invalid page blocks');
+      const previous = JSON.parse(page.blocks);
+      const blocks = b.blocks === undefined ? previous : b.blocks;
+      if (!Array.isArray(blocks) || legacyContents(blocks) !== legacyContents(previous)) {
+        return fail(res, 400, 'Invalid or changed legacy blocks');
       }
-      run('UPDATE pages SET title=?,icon=?,blocks=?,updated=? WHERE id=?', String(b.title ?? page.title).slice(0, 100), String(b.icon ?? page.icon).slice(0, 8), JSON.stringify(blocks), now(), page.id);
+      const encoded = JSON.stringify(blocks);
+      const stored = encoded === JSON.stringify(previous) ? page.blocks : encoded;
+      run('UPDATE pages SET title=?,icon=?,blocks=?,updated=? WHERE id=?', String(b.title ?? page.title).slice(0, 100), String(b.icon ?? page.icon).slice(0, 8), stored, now(), page.id);
       run('UPDATE sites SET updated=? WHERE id=?', now(), site.id);
       return send(res, 200, { ok: 1 });
     }
