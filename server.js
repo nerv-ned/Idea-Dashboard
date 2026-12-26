@@ -74,14 +74,25 @@ const userFrom = (req) => {
 const canView = (site, user) => site && (user?.bot ? site.owner_id === user.id : site.visibility === 'public' || (user && (site.owner_id === user.id || user.is_admin || site.visibility === 'members')));
 const canEdit = (site, user) => site && user && (site.owner_id === user.id || user.is_admin);
 
-const tries = new Map();
-const windowMs = 10 * 60 * 1000;
-const recent = (key) => (tries.get(key) || []).filter(t => now() - t < windowMs);
-const limited = (key) => recent(key).length >= 10;
-const noteTry = (key) => tries.set(key, [...recent(key), now()]);
+// One budget per peer and action, never per username. Each failure uses
+// one slot. One slot returns every ten seconds, even after a burst of 15.
+const attempts = new Map();
+const capacity = 15, slotMs = 10000;
+function budget(key) {
+  const time = now();
+  const entry = attempts.get(key) || { remaining: capacity, updated: time };
+  const recovered = Math.floor((time - entry.updated) / slotMs);
+  entry.remaining = Math.min(capacity, entry.remaining + recovered);
+  entry.updated = entry.remaining === capacity ? time : entry.updated + recovered * slotMs;
+  return entry;
+}
+function noteFailure(key, entry) {
+  entry.remaining--;
+  attempts.set(key, entry);
+}
 setInterval(() => {
-  for (const key of tries.keys()) if (!recent(key).length) tries.delete(key);
-}, windowMs).unref();
+  for (const key of attempts.keys()) if (budget(key).remaining === capacity) attempts.delete(key);
+}, capacity * slotMs).unref();
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const INLINE_OK = /^image\/(png|jpe?g|gif|webp|avif|bmp)$|^application\/pdf$|^text\/plain$/;
@@ -177,23 +188,24 @@ async function api(req, res, url) {
   if (m === 'POST' && (p === '/api/register' || p === '/api/login')) {
     const b = await readJson(req);
     const username = String(b.username || '').trim(), pw = String(b.password || '');
-    // Behind a proxy the peer address can be shared. SQLite usernames use NOCASE.
     if (!/^[\w.-]{2,24}$/.test(username)) return fail(res, 400, 'Username: 2-24 letters/numbers/._-');
-    const key = req.socket.remoteAddress + (p === '/api/login' ? ':login:' + username.toLowerCase() : ':invite');
-    if (limited(key)) return fail(res, 429, 'Too many attempts, wait ten minutes');
+    const key = req.socket.remoteAddress + p;
+    const entry = budget(key);
+    if (entry.remaining <= 0) {
+      return send(res, 429, { error: 'Too many attempts, retry in 10 seconds' }, { 'Retry-After': String(slotMs / 1000) });
+    }
     let uid;
     if (p === '/api/register') {
       if (pw.length < 6) return fail(res, 400, 'Password needs at least 6 characters');
       const first = !q1('SELECT 1 x FROM users');
-      if (b.invite !== INVITE_CODE) { noteTry(key); return fail(res, 403, 'Wrong invite code'); }
+      if (b.invite !== INVITE_CODE) { noteFailure(key, entry); return fail(res, 403, 'Wrong invite code'); }
       if (q1('SELECT 1 x FROM users WHERE username=?', username)) return fail(res, 409, 'Username taken');
       uid = Number(run('INSERT INTO users(username,pass,is_admin,created) VALUES(?,?,?,?)', username, hash(pw), first ? 1 : 0, now()).lastInsertRowid);
     } else {
       const u = q1('SELECT * FROM users WHERE username=?', username);
-      if (!u || !verify(pw, u.pass)) { noteTry(key); return fail(res, 401, 'Wrong username or password'); }
+      if (!u || !verify(pw, u.pass)) { noteFailure(key, entry); return fail(res, 401, 'Wrong username or password'); }
       uid = u.id;
     }
-    tries.delete(key);
     const tok = rid(24);
     run('INSERT INTO sessions VALUES(?,?,?)', tok, uid, now() + 30 * 864e5);
     return send(res, 200, { ok: 1 }, { 'Set-Cookie': `sid=${tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${COOKIE_SECURE ? '; Secure' : ''}` });

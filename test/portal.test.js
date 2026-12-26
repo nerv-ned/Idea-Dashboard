@@ -30,12 +30,12 @@ async function portal(t, seed) {
   return { request, register, dir, env };
 }
 
-test('ten login failures affect only the same account behind a shared proxy', async t => {
+test('ten wrong passwords cannot lock a targeted account or other friends behind a shared proxy', async t => {
   const { request, register } = await portal(t);
   await register('Alex');
   await register('Jo');
   for (let i = 0; i < 10; i++) await request('POST', 'login', { username: 'Alex', password: 'wrong' }, '', 401);
-  await request('POST', 'login', credentials('ALEX'), '', 429);
+  await request('POST', 'login', credentials('ALEX'));
   await request('POST', 'login', credentials('Jo'));
   await register('Kim');
 });
@@ -219,4 +219,17 @@ test('08d64ca pages keep unknown and incomplete blocks byte-for-byte through aut
   assert.deepEqual(Buffer.from(stored()), Buffer.from(raw));
   await save([{ ...text, text: 'Edited' }, ...old]);
   assert.equal(JSON.stringify((await read()).blocks.slice(1)), JSON.stringify(old));
+});
+
+test('login failures across names share a short limit, independent of registration and sessions', async t => {
+  const { request, register } = await portal(t);
+  const cookie = await register('Alex');
+  for (let i = 0; i < 15; i++) await request('POST', 'login', credentials('Test' + i), '', 401);
+  const limited = await request('POST', 'login', credentials('Alex'), '', 429);
+  assert.equal(limited.headers.get('retry-after'), '10');
+  assert.equal((await request('GET', 'me', undefined, cookie)).data.user.username, 'Alex');
+  for (let i = 0; i < 10; i++) {
+    await request('POST', 'register', { ...credentials('Sam'), invite: 'wrong' }, '', 403);
+  }
+  await register('Sam');
 });
