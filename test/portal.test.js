@@ -106,3 +106,48 @@ test('private sites stay off other lists but admins can open and edit them', asy
   assert.deepEqual((await request('GET', 'sites', undefined, admin)).data, []);
   assert.equal((await request('GET', path, undefined, admin)).data.site.editable, true);
 });
+
+test('one hashed key per account, displayed once, revocable and restricted even for an admin', async t => {
+  const { request, register, dir } = await portal(t);
+  const admin = await register('Alex');
+  const other = await register('Jo');
+  await request('POST', 'access-key', {}, '', 401);
+  const issued = await request('POST', 'access-key', {}, admin, 201);
+  const { key } = issued.data;
+  assert.equal(issued.headers.get('cache-control'), 'no-store');
+  assert.match(key, /^tn_[a-f0-9]{64}$/);
+  await request('POST', 'access-key', {}, admin, 409);
+  assert.deepEqual(Object.keys((await request('GET', 'access-key', undefined, admin)).data), ['created']);
+  assert.equal((await request('GET', 'access-key', undefined, other)).data.created, null);
+  const db = new DatabaseSync(dir + '/app.db', { readOnly: true });
+  try {
+    const expected = require('node:crypto').createHash('sha256').update(key).digest('hex');
+    assert.equal(db.prepare('SELECT digest FROM access_keys').get().digest, expected);
+  } finally { db.close(); }
+  const bot = (method, path, body, status) => request(method, path, body, admin, status, { Authorization: 'Bearer ' + key });
+  const own = (await bot('POST', 'sites', { title: 'Bot' })).data.id;
+  const path = 'sites/' + own;
+  await bot('PATCH', path, { stats: { pf: 1.2, dd: 4 } });
+  await bot('PATCH', path, { stats: { dd: 0 } });
+  const { site, pages } = (await bot('GET', path)).data;
+  assert.deepEqual(site.stats, { pf: '1.2', dd: '0' });
+  assert.equal(site.visibility, 'private');
+  await bot('PUT', 'pages/' + pages[0].id, { title: 'Updated' });
+  assert.equal((await bot('GET', 'pages/' + pages[0].id)).data.title, 'Updated');
+  const foreign = 'sites/' + (await request('POST', 'sites', {}, other)).data.id;
+  const page = 'pages/' + (await request('GET', foreign, undefined, other)).data.pages[0].id;
+  for (const visibility of ['members', 'private', 'public']) {
+    await request('PATCH', foreign, { visibility }, other);
+    assert.deepEqual((await bot('GET', 'sites')).data.map(s => s.id), [own]);
+    for (const [method, target] of [['GET', foreign], ['PATCH', foreign], ['POST', foreign + '/pages'], ['GET', page], ['PUT', page]]) {
+      await bot(method, target, undefined, 403);
+    }
+  }
+  for (const [method, target] of [['DELETE', path], ['POST', 'access-key'], ['DELETE', 'access-key'], ['POST', 'register']]) {
+    await bot(method, target, undefined, 403);
+  }
+  await request('DELETE', 'access-key', undefined, other);
+  await bot('GET', path);
+  await request('DELETE', 'access-key', undefined, admin);
+  await bot('GET', path, undefined, 401);
+});

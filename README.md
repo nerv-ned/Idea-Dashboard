@@ -43,3 +43,16 @@ First set `INVITE_CODE` in `local-settings.bat` as shown in `start.bat`. Double-
 
 ## Run without Docker
 Node 22.13+ with `INVITE_CODE` set in the environment. Run `node server.js` (env: `PORT`, `DATA_DIR`, `INVITE_CODE`, `MAX_UPLOAD_MB`).
+
+## Optional automation
+Choose **Access key** after logging in. Copy the key once to your bot's secret store.
+Revoke it in the same dialog before replacing it. Only the SHA-256 digest is stored.
+Use HTTPS and send `Authorization: Bearer <key>` on every request. Never put keys in URLs.
+Even an admin's bot is limited to its owner's ideas. No deletion, file access or account management.
+
+- `GET /api/sites` lists your ideas. `GET /api/sites/ID` includes the page IDs.
+- `POST /api/sites` with `{"title":"Example"}` creates a private idea for the bot.
+- `PATCH /api/sites/ID` with `{"stats":{"pf":1.3,"dd":"4%"}}` changes just those metrics.
+  Send an empty string to clear a metric. The bot can also change visibility.
+- `POST /api/sites/ID/pages` adds a page. Use `GET /api/pages/ID` and `PUT /api/pages/ID`
+  to read and update it. If supplied, `blocks` replaces the entire array.

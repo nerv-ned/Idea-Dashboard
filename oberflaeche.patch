@@ -1,8 +1,50 @@
 diff --git a/public/app.js b/public/app.js
-index c07bb5e..631e456 100644
+index c07bb5e..7633a85 100644
 --- a/public/app.js
 +++ b/public/app.js
-@@ -143,7 +143,7 @@ function detailsDialog(site) {
+@@ -99,9 +99,40 @@ async function route() {
+ }
+ window.addEventListener('hashchange', () => { if (window.__saveNow) window.__saveNow(); route(); });
+ 
++async function accessKey() {
++  try {
++    const url = '/api/access-key';
++    const { created } = await api('GET', url);
++    const message = h('p', {}, created ? 'Active since ' + new Date(created).toLocaleString() : 'No active key.');
++    const action = h('button', { class: created ? 'danger' : 'primary', onclick: async () => {
++      if (created && !confirm('Revoke the key? Your bot will lose access.')) return;
++      action.disabled = true;
++      try {
++        if (created) {
++          await api('DELETE', url);
++          message.textContent = 'Key revoked.';
++        } else {
++          const { key } = await api('POST', url, {});
++          const field = h('input', { readonly: true, 'aria-label': 'Personal access key', onclick: () => field.select() });
++          field.value = key;
++          message.replaceChildren('Copy this key now. It will only be shown once.', field);
++          field.select();
++        }
++        action.remove();
++      } catch (e) { message.textContent = e.message; action.disabled = false; }
++    } }, created ? 'Revoke key' : 'Create key');
++    const dlg = h('dialog', {}, h('h3', {}, 'Personal access key'),
++      h('p', {}, 'Your bot can read and edit your ideas and pages, including private ones. No admin access. Keep the key secret and use HTTPS.'),
++      message, h('div', { class: 'row' }, action, h('button', { onclick: () => dlg.close() }, 'Close')));
++    dlg.onclose = () => dlg.remove();
++    document.body.append(dlg);
++    dlg.showModal();
++  } catch (e) { toast(e.message); }
++}
++
+ function topbar(extra) {
+   return h('div', { class: 'top' }, h('a', { class: 'brand', href: '#/' }, '📈 Trading Notes'), extra, h('span', { class: 'sp' }), h('span', { class: 'slogan' }, pickSlogan()), h('span', { class: 'sp' }),
+-    ME ? [h('span', { class: 'mute' }, ME.username + (ME.is_admin ? ' (admin)' : '')), h('button', { class: 'ghost', onclick: async () => { await api('POST', '/api/logout'); ME = null; location.hash = '#/'; route(); } }, 'Log out')]
++    ME ? [h('button', { class: 'ghost', onclick: accessKey }, 'Access key'), h('span', { class: 'mute' }, ME.username + (ME.is_admin ? ' (admin)' : '')), h('button', { class: 'ghost', onclick: async () => { await api('POST', '/api/logout'); ME = null; location.hash = '#/'; route(); } }, 'Log out')]
+       : h('button', { onclick: () => { location.hash = '#/'; } }, 'Log in'));
+ }
+ 
+@@ -143,7 +174,7 @@ function detailsDialog(site) {
      { name: 'description', label: 'Short description (shown on the card)', placeholder: 'What is the idea in one sentence?', value: site.description, max: 300 },
      { name: '_n', label: '', note: 'Optional stats that don\'t depend on the backtest period. Leave empty if unknown, edit any time.' },
      ...STATS.map(([k, l, ph]) => ({ name: 'stat_' + k, label: l, value: s[k] || '', placeholder: 'e.g. ' + ph, half: true, max: 20 })),

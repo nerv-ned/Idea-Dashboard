@@ -20,6 +20,7 @@ const db = new DatabaseSync(path.join(DATA_DIR, 'app.db'));
 db.exec(`
 PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE, pass TEXT, is_admin INTEGER DEFAULT 0, created INTEGER);
+CREATE TABLE IF NOT EXISTS access_keys(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, digest TEXT UNIQUE NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, expires INTEGER);
 CREATE TABLE IF NOT EXISTS sites(id TEXT PRIMARY KEY, owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE, title TEXT, icon TEXT, description TEXT DEFAULT '', visibility TEXT DEFAULT 'members', created INTEGER, updated INTEGER);
 CREATE TABLE IF NOT EXISTS pages(id TEXT PRIMARY KEY, site_id TEXT REFERENCES sites(id) ON DELETE CASCADE, title TEXT, icon TEXT, blocks TEXT DEFAULT '[]', pos INTEGER DEFAULT 0, updated INTEGER);
@@ -54,11 +55,17 @@ const readJson = (req) => new Promise((ok, no) => {
 const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, v.join('=')]));
 const hash = (pw) => { const salt = crypto.randomBytes(16); return salt.toString('hex') + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); };
 const verify = (pw, st) => { const [s, h] = st.split(':'); const x = crypto.scryptSync(pw, Buffer.from(s, 'hex'), 64); return crypto.timingSafeEqual(x, Buffer.from(h, 'hex')); };
+const digest = key => crypto.createHash('sha256').update(key).digest('hex');
 const userFrom = (req) => {
+  // A supplied bearer credential always takes precedence over browser cookies.
+  if (req.headers.authorization !== undefined) {
+    const match = /^Bearer (tn_[a-f0-9]{64})$/i.exec(req.headers.authorization);
+    return match && q1('SELECT user_id AS id, 0 AS is_admin, 1 AS bot FROM access_keys WHERE digest=?', digest(match[1]));
+  }
   const t = cookies(req).sid; if (!t) return null;
   return q1('SELECT u.id,u.username,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?', t, now()) || null;
 };
-const canView = (site, user) => site && (site.visibility === 'public' || (user && (site.owner_id === user.id || user.is_admin || site.visibility === 'members')));
+const canView = (site, user) => site && (user?.bot ? site.owner_id === user.id : site.visibility === 'public' || (user && (site.owner_id === user.id || user.is_admin || site.visibility === 'members')));
 const canEdit = (site, user) => site && user && (site.owner_id === user.id || user.is_admin);
 
 const tries = new Map();
@@ -97,6 +104,33 @@ async function api(req, res, url) {
   const user = userFrom(req);
   const m = req.method, p = url.pathname;
   let r;
+  if (req.headers.authorization !== undefined) {
+    if (!user) return fail(res, 401, 'Invalid access key');
+    const allowed = (m === 'GET' && /^\/api\/(sites|sites\/\w+|pages\/\w+)$/.test(p)) ||
+      (m === 'POST' && /^\/api\/sites(\/\w+\/pages)?$/.test(p)) ||
+      (m === 'PATCH' && /^\/api\/sites\/\w+$/.test(p)) ||
+      (m === 'PUT' && /^\/api\/pages\/\w+$/.test(p));
+    if (!allowed) return fail(res, 403, 'Access key limited to reading and writing your ideas');
+  }
+
+  if (p === '/api/access-key') {
+    if (!user) return fail(res, 401, 'Login required');
+    const headers = { 'Cache-Control': 'no-store' };
+    if (m === 'GET') {
+      const row = q1('SELECT created FROM access_keys WHERE user_id=?', user.id);
+      return send(res, 200, { created: row?.created ?? null }, headers);
+    }
+    if (m === 'POST') {
+      if (q1('SELECT 1 FROM access_keys WHERE user_id=?', user.id)) return fail(res, 409, 'Revoke the current key first');
+      const key = 'tn_' + rid(32);
+      run('INSERT INTO access_keys(user_id,digest,created) VALUES(?,?,?)', user.id, digest(key), now());
+      return send(res, 201, { key }, headers);
+    }
+    if (m === 'DELETE') {
+      run('DELETE FROM access_keys WHERE user_id=?', user.id);
+      return send(res, 200, { ok: 1 }, headers);
+    }
+  }
 
   if (m === 'GET' && p === '/api/slogans') return send(res, 200, slogans(), { 'Cache-Control': 'no-store' });
   if (m === 'GET' && p === '/api/me') return send(res, 200, { user, inviteRequired: !!INVITE_CODE });
@@ -149,7 +183,7 @@ async function api(req, res, url) {
   if (m === 'POST' && p === '/api/sites') {
     if (!user) return fail(res, 401, 'Login required');
     const b = await readJson(req); const id = rid(5), pid = rid(5);
-    run('INSERT INTO sites(id,owner_id,title,icon,description,visibility,created,updated) VALUES(?,?,?,?,?,?,?,?)', id, user.id, String(b.title || 'Untitled site').slice(0, 100), String(b.icon || '📈').slice(0, 8), '', 'members', now(), now());
+    run('INSERT INTO sites(id,owner_id,title,icon,description,visibility,created,updated) VALUES(?,?,?,?,?,?,?,?)', id, user.id, String(b.title || 'Untitled site').slice(0, 100), String(b.icon || '📈').slice(0, 8), '', user.bot ? 'private' : 'members', now(), now());
     run('INSERT INTO pages VALUES(?,?,?,?,?,?,?)', pid, id, 'Home', '📄', JSON.stringify([{ id: rid(4), type: 'text', text: '' }]), 0, now());
     return send(res, 200, { id });
   }
@@ -168,7 +202,15 @@ async function api(req, res, url) {
       const vis = ['members', 'private', 'public'].includes(b.visibility) ? b.visibility : site.visibility;
       const status = ['idea', 'testing', 'live', 'retired'].includes(b.status) ? b.status : site.status;
       let stats = site.stats;
-      if (b.stats && typeof b.stats === 'object') { const o = {}; for (const k of ['pf', 'dd', 'wr', 'tpd', 'rr']) if (b.stats[k]) o[k] = String(b.stats[k]).slice(0, 20); stats = JSON.stringify(o); }
+      if (b.stats && typeof b.stats === 'object') {
+        const values = JSON.parse(stats || '{}');
+        for (const k of ['pf', 'dd', 'wr', 'tpd', 'rr']) {
+          if (!Object.hasOwn(b.stats, k)) continue;
+          if (b.stats[k] === '' || b.stats[k] == null) delete values[k];
+          else values[k] = String(b.stats[k]).slice(0, 20);
+        }
+        stats = JSON.stringify(values);
+      }
       run('UPDATE sites SET title=?,icon=?,description=?,visibility=?,status=?,stats=?,updated=? WHERE id=?', String(b.title ?? site.title).slice(0, 100), String(b.icon ?? site.icon).slice(0, 8), String(b.description ?? site.description).slice(0, 300), vis, status, stats, now(), site.id);
       return send(res, 200, { ok: 1 });
     }
@@ -247,7 +289,7 @@ async function api(req, res, url) {
 function serveFile(req, res, url, id) {
   const f = q1('SELECT * FROM files WHERE id=?', id);
   const site = f && q1('SELECT * FROM sites WHERE id=?', f.site_id);
-  if (!f || !canView(site, userFrom(req))) return send(res, 404, 'Not found');
+  if (req.headers.authorization !== undefined || !f || !canView(site, userFrom(req))) return send(res, 404, 'Not found');
   const inline = INLINE_OK.test(f.mime) && url.searchParams.get('dl') !== '1';
   const fp = path.join(UPLOAD_DIR, f.id);
   if (!fs.existsSync(fp)) return send(res, 404, 'Missing');
