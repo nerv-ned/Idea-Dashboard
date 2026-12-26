@@ -52,3 +52,25 @@ test('a private invite is required at startup and for every account, including t
   await register('Alex');
   await request('POST', 'register', missing, '', 403);
 });
+
+test('backup captures committed WAL changes, uploads and slogans in a new directory', async t => {
+  const { request, register, dir, env } = await portal(t);
+  const cookie = await register('Alex');
+  const { data: site } = await request('POST', 'sites', { title: 'Snapshot' }, cookie);
+  const { data: file } = await request('PUT', 'upload?site=' + site.id, 'sample', cookie);
+  assert.ok(fs.statSync(dir + '/app.db-wal').size > 0);
+  const dest = dir + '/copy';
+  const backup = () => spawnSync(process.execPath, ['backup.js', dest], { env, windowsHide: true });
+  const result = backup();
+  assert.equal(result.status, 0, String(result.stderr));
+  assert.equal(backup().status, 1);
+  const db = new DatabaseSync(dest + '/app.db', { readOnly: true });
+  try {
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(db.prepare('SELECT title FROM sites').get().title, 'Snapshot');
+    assert.equal(db.prepare('SELECT id FROM files').get().id, file.id);
+  } finally { db.close(); }
+  for (const rel of ['/uploads/' + file.id, '/slogans.txt']) {
+    assert.deepEqual(fs.readFileSync(dest + rel), fs.readFileSync(dir + rel));
+  }
+});

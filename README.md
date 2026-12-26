@@ -29,7 +29,14 @@ No npm dependencies. One container, data in one folder (SQLite + uploads).
 Edit `data/slogans.txt` (created from `slogans.txt` on first start). One slogan per line, `#` = comment. No restart needed.
 
 ## Backup
-Copy the `data/` folder (contains `app.db` and `uploads/`).
+While running, use `node backup.js ../snapshot-01` with the server's DATA_DIR.
+In Docker use `docker compose exec tradingnotes node backup.js /data/snapshot-01`.
+Copy only the finished snapshot directory to secure storage elsewhere. Use a new name each time.
+SQLite includes committed WAL changes. If a file disappears during copying, discard the
+`.partial-*` directory and retry. Keep backups private (accounts, sessions, uploads).
+
+For a manual folder copy, stop the server first. To restore, stop it, keep the old
+data folder aside, replace it with the snapshot as a whole and restart with the same settings.
 
 ## Test on your PC first (Windows)
 First set `INVITE_CODE` in `local-settings.bat` as shown in `start.bat`. Double-click `start.bat` (or `index.html`, which tells you to). It starts the server and opens http://localhost:3000. Data goes to the `data` folder – delete it to start fresh before moving to the NAS.
