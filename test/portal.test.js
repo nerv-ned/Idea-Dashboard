@@ -159,3 +159,29 @@ test('the private option, detail view and card name the admin', () => {
   assert.equal(added.match(/owner and admin can view and edit/g).length, 2);
   assert.match(added, /Owner \+ admin/);
 });
+
+test('old sites keep their stats, and optional evidence survives partial updates', async t => {
+  const { request, register } = await portal(t, dir => {
+    const db = new DatabaseSync(dir + '/app.db');
+    db.exec(`CREATE TABLE sites(id TEXT PRIMARY KEY, owner_id INTEGER, title TEXT, icon TEXT,
+      description TEXT, visibility TEXT, created INTEGER, updated INTEGER, status TEXT, stats TEXT);
+      INSERT INTO sites VALUES('old',1,'Original','X','','members',0,0,'testing','{"pf":"1.4"}');`);
+    db.close();
+  });
+  const cookie = await register('Alex');
+  const get = async () => (await request('GET', 'sites/old', undefined, cookie)).data.site;
+  const patch = (body, status) => request('PATCH', 'sites/old', body, cookie, status);
+  assert.deepEqual((await get()).evidence, {});
+  const evidence = { kind: 'paper', period: '2025 Q4', trades: 0, costs: false, vsHold: -2.5 };
+  await patch({ evidence });
+  assert.deepEqual((await get()).stats, { pf: '1.4' });
+  await patch({ title: 'Updated', stats: { wr: '55%' } });
+  assert.deepEqual((await request('GET', 'sites', undefined, cookie)).data[0].evidence, evidence);
+  for (const invalid of [[], null, { kind: 'fake' }, { trades: -1 }, { trades: 0.1 },
+    { period: 42 }, { costs: 'yes' }, { vsHold: 'none' }, { typo: true }]) {
+    await patch({ evidence: invalid, title: 'Discard' }, 400);
+  }
+  assert.equal((await get()).title, 'Updated');
+  await patch({ evidence: { trades: 12, vsHold: null } });
+  assert.deepEqual((await get()).evidence, { kind: 'paper', period: '2025 Q4', costs: false, trades: 12 });
+});

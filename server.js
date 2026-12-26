@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, site_id TEXT REFERENCES si
 
 for (const col of ["status TEXT DEFAULT 'idea'", "stats TEXT DEFAULT '{}'"]) { try { db.exec('ALTER TABLE sites ADD COLUMN ' + col); } catch { /* exists */ } }
 
+// Keep the evidence separate so older clients can still replace stats safely.
+if (!db.prepare('PRAGMA table_info(sites)').all().some(col => col.name === 'evidence')) {
+  db.exec("ALTER TABLE sites ADD COLUMN evidence TEXT NOT NULL DEFAULT '{}'");
+}
+
 // slogans: DATA_DIR/slogans.txt (seeded from the bundled template on first start), re-read on every request
 const SLOGAN_FILE = path.join(DATA_DIR, 'slogans.txt');
 if (!fs.existsSync(SLOGAN_FILE)) { try { fs.copyFileSync(path.join(__dirname, 'slogans.txt'), SLOGAN_FILE); } catch { fs.writeFileSync(SLOGAN_FILE, 'Wir sind jung und machen Geld\n'); } }
@@ -99,6 +104,26 @@ function validBlock(b) {
       row.length === b.rows[0].length && row.every(cell => typeof cell === 'string'));
 }
 
+const evidenceFields = {
+  kind: v => ['idea', 'backtest', 'paper', 'real'].includes(v),
+  period: v => typeof v === 'string' && v.trim().length > 0 && v.length <= 60,
+  trades: v => Number.isSafeInteger(v) && v >= 0,
+  costs: v => typeof v === 'boolean',
+  vsHold: Number.isFinite // strategy return minus buy-and-hold return, in percentage points
+};
+
+function mergeEvidence(previous, changes) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return null;
+  const result = JSON.parse(previous);
+  for (const [field, value] of Object.entries(changes)) {
+    if (!Object.hasOwn(evidenceFields, field)) return null;
+    if (value === null) delete result[field];
+    else if (evidenceFields[field](value)) result[field] = value;
+    else return null;
+  }
+  return JSON.stringify(result);
+}
+
 // ---------- routes ----------
 async function api(req, res, url) {
   const user = userFrom(req);
@@ -167,7 +192,7 @@ async function api(req, res, url) {
   // listing
   if (m === 'GET' && p === '/api/sites') {
     if (!user) return fail(res, 401, 'Login required');
-    const rows = q(`SELECT s.id,s.title,s.icon,s.description,s.visibility,s.owner_id,s.updated,s.status,s.stats,u.username owner,
+    const rows = q(`SELECT s.id,s.title,s.icon,s.description,s.visibility,s.owner_id,s.updated,s.status,s.stats,s.evidence,u.username owner,
       (SELECT COUNT(*) FROM pages WHERE site_id=s.id) pages,
       (SELECT COUNT(*) FROM files WHERE site_id=s.id) files,
       (SELECT COUNT(*) FROM files WHERE site_id=s.id AND mime LIKE 'image/%') images,
@@ -177,7 +202,7 @@ async function api(req, res, url) {
       let excerpt = '';
       try { excerpt = JSON.parse(s.firstblocks).filter((b) => ['text', 'quote', 'callout', 'bullet'].includes(b.type) && b.text).map((b) => b.text).join(' ').slice(0, 220); } catch { }
       let stats = {}; try { stats = JSON.parse(s.stats); } catch { }
-      const { firstblocks, ...rest } = s; return { ...rest, stats, excerpt };
+      const { firstblocks, ...rest } = s; return { ...rest, stats, evidence: JSON.parse(s.evidence), excerpt };
     }));
   }
   if (m === 'POST' && p === '/api/sites') {
@@ -193,12 +218,14 @@ async function api(req, res, url) {
     if (!canView(site, user)) return fail(res, site ? 403 : 404, site ? 'Private site' : 'Not found');
     if (m === 'GET') {
       let stats = {}; try { stats = JSON.parse(site.stats); } catch { }
-      return send(res, 200, { site: { ...site, stats, editable: !!canEdit(site, user) }, pages: q('SELECT id,title,icon,pos FROM pages WHERE site_id=? ORDER BY pos,updated', site.id),
+      return send(res, 200, { site: { ...site, stats, evidence: JSON.parse(site.evidence), editable: !!canEdit(site, user) }, pages: q('SELECT id,title,icon,pos FROM pages WHERE site_id=? ORDER BY pos,updated', site.id),
         files: q('SELECT id,name,mime,size,created FROM files WHERE site_id=? ORDER BY created DESC', site.id) });
     }
     if (!canEdit(site, user)) return fail(res, 403, 'Not yours');
     if (m === 'PATCH') {
       const b = await readJson(req);
+      const evidence = mergeEvidence(site.evidence, b.evidence === undefined ? {} : b.evidence);
+      if (!evidence) return fail(res, 400, 'Invalid evidence');
       const vis = ['members', 'private', 'public'].includes(b.visibility) ? b.visibility : site.visibility;
       const status = ['idea', 'testing', 'live', 'retired'].includes(b.status) ? b.status : site.status;
       let stats = site.stats;
@@ -211,7 +238,7 @@ async function api(req, res, url) {
         }
         stats = JSON.stringify(values);
       }
-      run('UPDATE sites SET title=?,icon=?,description=?,visibility=?,status=?,stats=?,updated=? WHERE id=?', String(b.title ?? site.title).slice(0, 100), String(b.icon ?? site.icon).slice(0, 8), String(b.description ?? site.description).slice(0, 300), vis, status, stats, now(), site.id);
+      run('UPDATE sites SET title=?,icon=?,description=?,visibility=?,status=?,stats=?,evidence=?,updated=? WHERE id=?', String(b.title ?? site.title).slice(0, 100), String(b.icon ?? site.icon).slice(0, 8), String(b.description ?? site.description).slice(0, 300), vis, status, stats, evidence, now(), site.id);
       return send(res, 200, { ok: 1 });
     }
     if (m === 'DELETE') {

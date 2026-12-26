@@ -1,1 +1,2 @@
 oberflaeche.patch -text -whitespace
+server.js whitespace=cr-at-eol

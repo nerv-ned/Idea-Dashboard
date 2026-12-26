@@ -56,3 +56,10 @@ Even an admin's bot is limited to its owner's ideas. No deletion, file access or
   Send an empty string to clear a metric. The bot can also change visibility.
 - `POST /api/sites/ID/pages` adds a page. Use `GET /api/pages/ID` and `PUT /api/pages/ID`
   to read and update it. If supplied, `blocks` replaces the entire array.
+
+## Optional evidence on cards
+`PATCH /api/sites/ID` also accepts e.g.
+`{"evidence":{"kind":"backtest","period":"Jan–Jun 2026","trades":82,"costs":true,"vsHold":-1.5}}`.
+Choose `idea`, `backtest`, `paper` or `real`. Use the same asset and period for both returns.
+`vsHold` is the strategy return minus the buy-and-hold return in percentage points.
+Leave unknown fields out. Set an individual field to `null` to clear it.
