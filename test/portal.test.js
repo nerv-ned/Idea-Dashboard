@@ -151,3 +151,11 @@ test('one hashed key per account, displayed once, revocable and restricted even 
   await request('DELETE', 'access-key', undefined, admin);
   await bot('GET', path, undefined, 401);
 });
+
+test('the private option, detail view and card name the admin', () => {
+  const patch = fs.readFileSync('oberflaeche.patch', 'utf8');
+  const added = patch.split('\n').filter(line => line.startsWith('+')).join('\n');
+  assert.doesNotMatch(added, /only (me|you)/i);
+  assert.equal(added.match(/owner and admin can view and edit/g).length, 2);
+  assert.match(added, /Owner \+ admin/);
+});

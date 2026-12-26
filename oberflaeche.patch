@@ -1,5 +1,5 @@
 diff --git a/public/app.js b/public/app.js
-index c07bb5e..7633a85 100644
+index c07bb5e..610dca4 100644
 --- a/public/app.js
 +++ b/public/app.js
 @@ -99,9 +99,40 @@ async function route() {
@@ -49,7 +49,25 @@ index c07bb5e..7633a85 100644
      { name: '_n', label: '', note: 'Optional stats that don\'t depend on the backtest period. Leave empty if unknown, edit any time.' },
      ...STATS.map(([k, l, ph]) => ({ name: 'stat_' + k, label: l, value: s[k] || '', placeholder: 'e.g. ' + ph, half: true, max: 20 })),
 -    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Only me'], ['public', 'Anyone with the link']] }]);
-+    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Private (you and the admin can view and edit)'], ['public', 'Anyone with the link']] }]);
++    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Private (owner and admin can view and edit)'], ['public', 'Anyone with the link']] }]);
  }
  const packDetails = (r) => ({ ...r, stats: Object.fromEntries(STATS.map(([k]) => [k, r['stat_' + k]])) });
  
+@@ -162,7 +193,7 @@ async function viewHome() {
+     h('div', { class: 'id' }, s.description || s.excerpt || 'No description yet'),
+     statTiles(s.stats) || h('div', { class: 'stats empty' }, 'No stats yet'),
+     h('div', { class: 'if' }, h('span', {}, s.owner_id === ME.id ? 'You' : '@' + s.owner), h('span', { class: 'sp' }), s.images ? h('span', {}, '🖼 ' + s.images) : null, s.files - s.images ? h('span', {}, '📎 ' + (s.files - s.images)) : null,
+-      s.visibility !== 'members' ? h('span', {}, s.visibility === 'public' ? '🌐' : '🔒') : null));
++      s.visibility !== 'members' ? h('span', {}, s.visibility === 'public' ? '🌐' : '🔒 Owner + admin') : null));
+   const grid = h('div', { class: 'ideas' });
+   const draw = () => {
+     const list = sites.filter((s) => (filter === 'all' || (filter === 'mine' ? s.owner_id === ME.id : s.status === filter)) && (!query || (s.title + ' ' + s.description + ' ' + s.owner + ' ' + s.excerpt).toLowerCase().includes(query)));
+@@ -190,7 +221,7 @@ async function viewSite(siteId, pageId) {
+     edit ? h('button', { class: 'tab add', onclick: async () => { const r = await dialog('New page', [{ name: 'title', label: 'Page title' }], 'Add'); if (!r) return; const { id } = await api('POST', `/api/sites/${siteId}/pages`, r); location.hash = `#/s/${siteId}/${id}`; } }, '＋ Page') : null);
+ 
+   const hero = h('div', { class: 'hero' },
+-    h('div', { class: 'hl' }, h('div', { class: 'hic' }, site.icon), h('div', {}, h('div', { class: 'hrow' }, h('h1', {}, site.title), pill(site.status)), h('div', { class: 'mute' }, 'by @' + site.owner + (site.visibility !== 'members' ? (site.visibility === 'public' ? ' · 🌐 public link' : ' · 🔒 only you') : '')), site.description ? h('p', { class: 'hd' }, site.description) : null)),
++    h('div', { class: 'hl' }, h('div', { class: 'hic' }, site.icon), h('div', {}, h('div', { class: 'hrow' }, h('h1', {}, site.title), pill(site.status)), h('div', { class: 'mute' }, 'by @' + site.owner + (site.visibility !== 'members' ? (site.visibility === 'public' ? ' · 🌐 public link' : ' · 🔒 private · owner and admin can view and edit') : '')), site.description ? h('p', { class: 'hd' }, site.description) : null)),
+     h('div', { class: 'hact' },
+       edit ? h('button', { onclick: async () => { const r = await detailsDialog(site); if (r) { await api('PATCH', `/api/sites/${siteId}`, packDetails(r)); route(); } } }, '✏️ Edit details & stats') : null,
+       h('button', { onclick: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/s/' + siteId); toast('Link copied'); } }, '🔗 Copy link'),
