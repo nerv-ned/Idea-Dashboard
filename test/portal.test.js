@@ -27,7 +27,7 @@ async function portal(t, seed) {
     return { data, cookie: res.headers.get('set-cookie')?.split(';')[0], headers: res.headers };
   }
   const register = async name => (await request('POST', 'register', credentials(name))).cookie;
-  return { request, register, dir, env };
+  return { request, register, dir, env, base };
 }
 
 test('ten wrong passwords cannot lock a targeted account or other friends behind a shared proxy', async t => {
@@ -232,4 +232,20 @@ test('login failures across names share a short limit, independent of registrati
     await request('POST', 'register', { ...credentials('Sam'), invite: 'wrong' }, '', 403);
   }
   await register('Sam');
+});
+
+test('a Basic proxy header leaves cookie access intact, invalid Bearer never falls back', async t => {
+  const { request, register, base } = await portal(t);
+  const cookie = await register('Alex');
+  const basic = { Authorization: 'Basic ' + Buffer.from('local:example').toString('base64') };
+  assert.equal((await request('GET', 'me', undefined, cookie, 200, basic)).data.user.username, 'Alex');
+  const { data: site } = await request('POST', 'sites', {}, cookie, 200, basic);
+  const { data: file } = await request('PUT', 'upload?site=' + site.id, 'sample', cookie, 200, basic);
+  const url = base + '/files/' + file.id;
+  const response = await fetch(url, { headers: { cookie, ...basic } });
+  assert.equal(response.status, 200);
+  assert.equal(await response.json(), 'sample');
+  const invalid = { Authorization: 'Bearer invalid' };
+  await request('GET', 'me', undefined, cookie, 401, invalid);
+  assert.equal((await fetch(url, { headers: { cookie, ...invalid } })).status, 404);
 });

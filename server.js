@@ -62,9 +62,10 @@ const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';'
 const hash = (pw) => { const salt = crypto.randomBytes(16); return salt.toString('hex') + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); };
 const verify = (pw, st) => { const [s, h] = st.split(':'); const x = crypto.scryptSync(pw, Buffer.from(s, 'hex'), 64); return crypto.timingSafeEqual(x, Buffer.from(h, 'hex')); };
 const digest = key => crypto.createHash('sha256').update(key).digest('hex');
+const hasBearer = req => /^Bearer(?:\s|$)/i.test(req.headers.authorization || '');
 const userFrom = (req) => {
   // A supplied bearer credential always takes precedence over browser cookies.
-  if (req.headers.authorization !== undefined) {
+  if (hasBearer(req)) {
     const match = /^Bearer (tn_[a-f0-9]{64})$/i.exec(req.headers.authorization);
     return match && q1('SELECT user_id AS id, 0 AS is_admin, 1 AS bot FROM access_keys WHERE digest=?', digest(match[1]));
   }
@@ -154,7 +155,7 @@ async function api(req, res, url) {
   const user = userFrom(req);
   const m = req.method, p = url.pathname;
   let r;
-  if (req.headers.authorization !== undefined) {
+  if (hasBearer(req)) {
     if (!user) return fail(res, 401, 'Invalid access key');
     const allowed = (m === 'GET' && /^\/api\/(sites|sites\/\w+|pages\/\w+)$/.test(p)) ||
       (m === 'POST' && /^\/api\/sites(\/\w+\/pages)?$/.test(p)) ||
@@ -344,7 +345,7 @@ async function api(req, res, url) {
 function serveFile(req, res, url, id) {
   const f = q1('SELECT * FROM files WHERE id=?', id);
   const site = f && q1('SELECT * FROM sites WHERE id=?', f.site_id);
-  if (req.headers.authorization !== undefined || !f || !canView(site, userFrom(req))) return send(res, 404, 'Not found');
+  if (hasBearer(req) || !f || !canView(site, userFrom(req))) return send(res, 404, 'Not found');
   const inline = INLINE_OK.test(f.mime) && url.searchParams.get('dl') !== '1';
   const fp = path.join(UPLOAD_DIR, f.id);
   if (!fs.existsSync(fp)) return send(res, 404, 'Missing');
