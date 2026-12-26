@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
-const PORT = +process.env.PORT || 3000;
+const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const INVITE_CODE = process.env.INVITE_CODE || '';          // required to sign up (empty = anyone can)
 const MAX_UPLOAD = (+process.env.MAX_UPLOAD_MB || 200) * 1024 * 1024;
@@ -60,9 +60,14 @@ const userFrom = (req) => {
 const canView = (site, user) => site && (site.visibility === 'public' || (user && (site.owner_id === user.id || user.is_admin || site.visibility === 'members')));
 const canEdit = (site, user) => site && user && (site.owner_id === user.id || user.is_admin);
 
-const tries = new Map(); // naive login rate limit
-const limited = (ip) => { const t = tries.get(ip) || []; const r = t.filter((x) => now() - x < 600000); tries.set(ip, r); return r.length >= 10; };
-const noteTry = (ip) => tries.set(ip, [...(tries.get(ip) || []), now()]);
+const tries = new Map();
+const windowMs = 10 * 60 * 1000;
+const recent = (key) => (tries.get(key) || []).filter(t => now() - t < windowMs);
+const limited = (key) => recent(key).length >= 10;
+const noteTry = (key) => tries.set(key, [...recent(key), now()]);
+setInterval(() => {
+  for (const key of tries.keys()) if (!recent(key).length) tries.delete(key);
+}, windowMs).unref();
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const INLINE_OK = /^image\/(png|jpe?g|gif|webp|avif|bmp)$|^application\/pdf$|^text\/plain$/;
@@ -78,23 +83,25 @@ async function api(req, res, url) {
   if (m === 'GET' && p === '/api/me') return send(res, 200, { user, inviteRequired: !!INVITE_CODE });
 
   if (m === 'POST' && (p === '/api/register' || p === '/api/login')) {
-    const ip = req.socket.remoteAddress;
-    if (limited(ip)) return fail(res, 429, 'Too many attempts, wait a few minutes');
     const b = await readJson(req);
     const username = String(b.username || '').trim(), pw = String(b.password || '');
+    // Behind a proxy the peer address can be shared. SQLite usernames use NOCASE.
+    if (!/^[\w.-]{2,24}$/.test(username)) return fail(res, 400, 'Username: 2-24 letters/numbers/._-');
+    const key = req.socket.remoteAddress + (p === '/api/login' ? ':login:' + username.toLowerCase() : ':invite');
+    if (limited(key)) return fail(res, 429, 'Too many attempts, wait ten minutes');
     let uid;
     if (p === '/api/register') {
-      if (!/^[\w.-]{2,24}$/.test(username)) return fail(res, 400, 'Username: 2-24 letters/numbers/._-');
       if (pw.length < 6) return fail(res, 400, 'Password needs at least 6 characters');
       const first = !q1('SELECT 1 x FROM users');
-      if (INVITE_CODE && !first && b.invite !== INVITE_CODE) { noteTry(ip); return fail(res, 403, 'Wrong invite code'); }
+      if (INVITE_CODE && !first && b.invite !== INVITE_CODE) { noteTry(key); return fail(res, 403, 'Wrong invite code'); }
       if (q1('SELECT 1 x FROM users WHERE username=?', username)) return fail(res, 409, 'Username taken');
       uid = Number(run('INSERT INTO users(username,pass,is_admin,created) VALUES(?,?,?,?)', username, hash(pw), first ? 1 : 0, now()).lastInsertRowid);
     } else {
       const u = q1('SELECT * FROM users WHERE username=?', username);
-      if (!u || !verify(pw, u.pass)) { noteTry(ip); return fail(res, 401, 'Wrong username or password'); }
+      if (!u || !verify(pw, u.pass)) { noteTry(key); return fail(res, 401, 'Wrong username or password'); }
       uid = u.id;
     }
+    tries.delete(key);
     const tok = rid(24);
     run('INSERT INTO sessions VALUES(?,?,?)', tok, uid, now() + 30 * 864e5);
     return send(res, 200, { ok: 1 }, { 'Set-Cookie': `sid=${tok}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${COOKIE_SECURE ? '; Secure' : ''}` });
@@ -228,7 +235,7 @@ function serveFile(req, res, url, id) {
   fs.createReadStream(fp).pipe(res);
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
@@ -243,6 +250,8 @@ http.createServer(async (req, res) => {
     console.error(e);
     if (!res.headersSent) fail(res, 500, 'Server error');
   }
-}).listen(PORT, () => console.log(`Trading Notes running on :${PORT}  (data: ${DATA_DIR}, invite code ${INVITE_CODE ? 'required' : 'NOT required'})`));
+}).listen(PORT, process.env.HOST, () => {
+  console.log('Trading Notes running on port ' + server.address().port);
+});
 
 setInterval(() => run('DELETE FROM sessions WHERE expires<?', now()), 3600e3).unref();

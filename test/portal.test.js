@@ -1,0 +1,41 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const { DatabaseSync } = require('node:sqlite');
+
+const invite = 'fictional-test-invite';
+const credentials = username => ({ username, password: 'demo-password', invite });
+
+async function portal(t, seed) {
+  fs.mkdirSync('data', { recursive: true });
+  const dir = fs.mkdtempSync('data/test-');
+  if (seed) seed(dir);
+  const env = { ...process.env, HOST: '127.0.0.1', PORT: '0', DATA_DIR: dir, INVITE_CODE: invite };
+  const child = spawn(process.execPath, ['server.js'], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = once(child, 'exit');
+  t.after(async () => { child.kill(); await exited; });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const [line] = await Promise.race([once(child.stdout, 'data'), exited]);
+  const base = 'http://127.0.0.1:' + String(line).match(/port (\d+)/)[1];
+  async function request(method, path, body, cookie = '', status = 200, headers = {}) {
+    const res = await fetch(base + '/api/' + path, { method, headers: { cookie, ...headers }, body: JSON.stringify(body) });
+    const data = await res.json();
+    assert.equal(res.status, status, method + ' ' + path + ' returned ' + res.status);
+    return { data, cookie: res.headers.get('set-cookie')?.split(';')[0], headers: res.headers };
+  }
+  const register = async name => (await request('POST', 'register', credentials(name))).cookie;
+  return { request, register, dir, env };
+}
+
+test('ten login failures affect only the same account behind a shared proxy', async t => {
+  const { request, register } = await portal(t);
+  await register('Alex');
+  await register('Jo');
+  for (let i = 0; i < 10; i++) await request('POST', 'login', { username: 'Alex', password: 'wrong' }, '', 401);
+  await request('POST', 'login', credentials('ALEX'), '', 429);
+  await request('POST', 'login', credentials('Jo'));
+  await register('Kim');
+});
