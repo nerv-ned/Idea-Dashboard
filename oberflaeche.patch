@@ -1,0 +1,176 @@
+diff --git a/public/app.js b/public/app.js
+index c07bb5e..32b4c6c 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -48,7 +48,7 @@ function field(f, inputs) {
+     btn.onclick = () => { grid.hidden = !grid.hidden; };
+     return h('div', {}, val, btn, grid);
+   }
+-  return inputs[f.name] = h('input', { value: f.value || '', maxlength: f.max || 100, placeholder: f.placeholder || '' });
++  return inputs[f.name] = h('input', { type: f.type || 'text', min: f.min, step: f.step, value: f.value ?? '', maxlength: f.max || 100, placeholder: f.placeholder || '' });
+ }
+ function dialog(title, fields, okLabel = 'Save') {
+   return new Promise((resolve) => {
+@@ -56,7 +56,7 @@ function dialog(title, fields, okLabel = 'Save') {
+     const dlg = h('dialog', {}, h('h3', { style: 'margin:0' }, title),
+       h('div', { class: 'dgrid' }, fields.map((f) => h('div', { class: f.half ? 'half' : 'full' }, h('label', {}, f.label), field(f, inputs)))),
+       h('div', { class: 'row' }, h('button', { onclick: () => { dlg.close(); resolve(null); } }, 'Cancel'),
+-        h('button', { class: 'primary', onclick: () => { const o = {}; for (const k in inputs) o[k] = inputs[k].value; dlg.close(); resolve(o); } }, okLabel)));
++        h('button', { class: 'primary', onclick: () => { if (Object.values(inputs).some(input => !input.reportValidity())) return; const o = {}; for (const k in inputs) o[k] = inputs[k].value; dlg.close(); resolve(o); } }, okLabel)));
+     dlg.addEventListener('close', () => { dlg.remove(); resolve(null); });
+     dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') dlg.querySelector('.primary').click(); });
+     document.body.append(dlg); dlg.showModal();
+@@ -99,9 +99,40 @@ async function route() {
+ }
+ window.addEventListener('hashchange', () => { if (window.__saveNow) window.__saveNow(); route(); });
+ 
++async function accessKey() {
++  try {
++    const url = '/api/access-key';
++    const { created } = await api('GET', url);
++    const message = h('p', {}, created ? 'Active since ' + new Date(created).toLocaleString() : 'No active key.');
++    const action = h('button', { class: created ? 'danger' : 'primary', onclick: async () => {
++      if (created && !confirm('Revoke the key? Your bot will lose access.')) return;
++      action.disabled = true;
++      try {
++        if (created) {
++          await api('DELETE', url);
++          message.textContent = 'Key revoked.';
++        } else {
++          const { key } = await api('POST', url, {});
++          const field = h('input', { readonly: true, 'aria-label': 'Personal access key', onclick: () => field.select() });
++          field.value = key;
++          message.replaceChildren('Copy this key now. It will only be shown once.', field);
++          field.select();
++        }
++        action.remove();
++      } catch (e) { message.textContent = e.message; action.disabled = false; }
++    } }, created ? 'Revoke key' : 'Create key');
++    const dlg = h('dialog', {}, h('h3', {}, 'Personal access key'),
++      h('p', {}, 'Your bot can read and edit your ideas and pages, including private ones. No admin access. Keep the key secret and use HTTPS.'),
++      message, h('div', { class: 'row' }, action, h('button', { onclick: () => dlg.close() }, 'Close')));
++    dlg.onclose = () => dlg.remove();
++    document.body.append(dlg);
++    dlg.showModal();
++  } catch (e) { toast(e.message); }
++}
++
+ function topbar(extra) {
+   return h('div', { class: 'top' }, h('a', { class: 'brand', href: '#/' }, '📈 Trading Notes'), extra, h('span', { class: 'sp' }), h('span', { class: 'slogan' }, pickSlogan()), h('span', { class: 'sp' }),
+-    ME ? [h('span', { class: 'mute' }, ME.username + (ME.is_admin ? ' (admin)' : '')), h('button', { class: 'ghost', onclick: async () => { await api('POST', '/api/logout'); ME = null; location.hash = '#/'; route(); } }, 'Log out')]
++    ME ? [h('button', { class: 'ghost', onclick: accessKey }, 'Access key'), h('span', { class: 'mute' }, ME.username + (ME.is_admin ? ' (admin)' : '')), h('button', { class: 'ghost', onclick: async () => { await api('POST', '/api/logout'); ME = null; location.hash = '#/'; route(); } }, 'Log out')]
+       : h('button', { onclick: () => { location.hash = '#/'; } }, 'Log in'));
+ }
+ 
+@@ -134,18 +165,41 @@ function statTiles(stats, big) {
+   if (!keys.length) return null;
+   return h('div', { class: big ? 'stats big' : 'stats' }, keys.slice(0, big ? 5 : 4).map(([k, l]) => h('div', { class: 'stat' }, h('div', { class: 'sv' }, stats[k]), h('div', { class: 'sl' }, l))));
+ }
++const EVIDENCE = { idea: 'Idea', backtest: 'Backtest', paper: 'Paper trading', real: 'Real money' };
++function evidenceSummary(e = {}) {
++  const delta = e.vsHold == null ? null : (e.vsHold > 0 ? '+' : '') + e.vsHold + ' pp';
++  return h('div', { class: 'evidence' },
++    h('div', {}, h('strong', {}, EVIDENCE[e.kind] || 'Evidence not specified'), e.period ? ' · ' + e.period : ''),
++    h('div', {}, e.trades == null ? 'Trades unknown' : e.trades + (e.trades === 1 ? ' trade' : ' trades'),
++      ' · ', e.costs == null ? 'Costs unknown' : e.costs ? 'Costs included' : 'Costs excluded'),
++    h('div', {}, 'vs buy & hold  ', h('strong', { class: signCls(delta) }, delta || '—')));
++}
++
+ function detailsDialog(site) {
++  const e = site.evidence || {};
+   const s = site.stats || {};
+   return dialog(site ? 'Idea details' : 'New idea', [
+     { name: 'icon', label: 'Icon', value: site.icon, emoji: true, half: true },
+     { name: 'status', label: 'Status', value: site.status, half: true, options: Object.entries(STATUS).map(([k, v]) => [k, v[0] + ' ' + v[1]]) },
+     { name: 'title', label: 'Title', value: site.title },
+     { name: 'description', label: 'Short description (shown on the card)', placeholder: 'What is the idea in one sentence?', value: site.description, max: 300 },
+-    { name: '_n', label: '', note: 'Optional stats that don\'t depend on the backtest period. Leave empty if unknown, edit any time.' },
++    { name: '_n', label: '', note: 'Leave unknown results blank. Compare returns for the same asset and period.' },
++    { name: 'kind', label: 'Evidence', value: e.kind, half: true, options: [['', 'Not specified'], ...Object.entries(EVIDENCE)] },
++    { name: 'period', label: 'Period', value: e.period, placeholder: 'Jan–Jun 2026', half: true, max: 60 },
++    { name: 'trades', label: 'Number of trades', type: 'number', min: 0, step: 1, value: e.trades, half: true },
++    { name: 'costs', label: 'Costs included?', half: true, value: String(e.costs), options: [['', 'Unknown'], ['true', 'Yes'], ['false', 'No']] },
++    { name: 'vsHold', label: 'Return minus buy & hold (percentage points)', type: 'number', step: 'any', value: e.vsHold, placeholder: 'e.g. 8% − 5% = 3' },
+     ...STATS.map(([k, l, ph]) => ({ name: 'stat_' + k, label: l, value: s[k] || '', placeholder: 'e.g. ' + ph, half: true, max: 20 })),
+-    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Only me'], ['public', 'Anyone with the link']] }]);
++    { name: 'visibility', label: 'Who can see it', value: site.visibility, options: [['members', 'All logged-in friends'], ['private', 'Private (owner and admin can view and edit)'], ['public', 'Anyone with the link']] }]);
+ }
+-const packDetails = (r) => ({ ...r, stats: Object.fromEntries(STATS.map(([k]) => [k, r['stat_' + k]])) });
++const packDetails = (r) => ({ ...r,
++  evidence: {
++    kind: r.kind || null, period: r.period.trim() || null,
++    trades: r.trades === '' ? null : Number(r.trades),
++    costs: r.costs === '' ? null : r.costs === 'true',
++    vsHold: r.vsHold === '' ? null : Number(r.vsHold)
++  },
++  stats: Object.fromEntries(STATS.map(([k]) => [k, r['stat_' + k]])) });
+ 
+ async function viewHome() {
+   const sites = await api('GET', '/api/sites').catch(() => []);
+@@ -160,9 +214,10 @@ async function viewHome() {
+     h('div', { class: 'ih' }, h('div', { class: 'ic' }, s.icon), pill(s.status)),
+     h('div', { class: 'it' }, s.title),
+     h('div', { class: 'id' }, s.description || s.excerpt || 'No description yet'),
++    evidenceSummary(s.evidence),
+     statTiles(s.stats) || h('div', { class: 'stats empty' }, 'No stats yet'),
+     h('div', { class: 'if' }, h('span', {}, s.owner_id === ME.id ? 'You' : '@' + s.owner), h('span', { class: 'sp' }), s.images ? h('span', {}, '🖼 ' + s.images) : null, s.files - s.images ? h('span', {}, '📎 ' + (s.files - s.images)) : null,
+-      s.visibility !== 'members' ? h('span', {}, s.visibility === 'public' ? '🌐' : '🔒') : null));
++      s.visibility !== 'members' ? h('span', {}, s.visibility === 'public' ? '🌐' : '🔒 Owner + admin') : null));
+   const grid = h('div', { class: 'ideas' });
+   const draw = () => {
+     const list = sites.filter((s) => (filter === 'all' || (filter === 'mine' ? s.owner_id === ME.id : s.status === filter)) && (!query || (s.title + ' ' + s.description + ' ' + s.owner + ' ' + s.excerpt).toLowerCase().includes(query)));
+@@ -190,11 +245,12 @@ async function viewSite(siteId, pageId) {
+     edit ? h('button', { class: 'tab add', onclick: async () => { const r = await dialog('New page', [{ name: 'title', label: 'Page title' }], 'Add'); if (!r) return; const { id } = await api('POST', `/api/sites/${siteId}/pages`, r); location.hash = `#/s/${siteId}/${id}`; } }, '＋ Page') : null);
+ 
+   const hero = h('div', { class: 'hero' },
+-    h('div', { class: 'hl' }, h('div', { class: 'hic' }, site.icon), h('div', {}, h('div', { class: 'hrow' }, h('h1', {}, site.title), pill(site.status)), h('div', { class: 'mute' }, 'by @' + site.owner + (site.visibility !== 'members' ? (site.visibility === 'public' ? ' · 🌐 public link' : ' · 🔒 only you') : '')), site.description ? h('p', { class: 'hd' }, site.description) : null)),
++    h('div', { class: 'hl' }, h('div', { class: 'hic' }, site.icon), h('div', {}, h('div', { class: 'hrow' }, h('h1', {}, site.title), pill(site.status)), h('div', { class: 'mute' }, 'by @' + site.owner + (site.visibility !== 'members' ? (site.visibility === 'public' ? ' · 🌐 public link' : ' · 🔒 private · owner and admin can view and edit') : '')), site.description ? h('p', { class: 'hd' }, site.description) : null)),
+     h('div', { class: 'hact' },
+       edit ? h('button', { onclick: async () => { const r = await detailsDialog(site); if (r) { await api('PATCH', `/api/sites/${siteId}`, packDetails(r)); route(); } } }, '✏️ Edit details & stats') : null,
+       h('button', { onclick: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/s/' + siteId); toast('Link copied'); } }, '🔗 Copy link'),
+       edit ? h('button', { class: 'danger', onclick: async () => { if (confirm(`Delete "${site.title}" with all its pages and files?`)) { await api('DELETE', `/api/sites/${siteId}`); location.hash = '#/'; } } }, 'Delete') : null),
++    evidenceSummary(site.evidence),
+     statTiles(site.stats, true));
+ 
+   const main = h('div', { class: 'docbox' });
+@@ -226,6 +282,7 @@ async function viewSite(siteId, pageId) {
+ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+   const page = await api('GET', `/api/pages/${pageId}`), edit = page.editable;
+   let blocks = page.blocks, title = page.title, icon = page.icon;
++  const legacy = new Set((page.legacy || []).map(i => blocks[i]));
+   const status = h('div', { class: 'status' }, edit ? 'All changes saved' : '');
+   const save = debounce(async () => {
+     try { await api('PUT', `/api/pages/${pageId}`, { title, icon, blocks }); status.textContent = 'All changes saved'; window.onbeforeunload = null; }
+@@ -263,6 +320,7 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+   };
+ 
+   function renderBlock(b, i) {
++    if (legacy.has(b)) return h('div', { class: 'blk mute' }, 'Older block · preserved, read-only');
+     const ctl = edit ? h('div', { class: 'ctl' },
+       h('button', { title: 'Add block below', onclick: (e) => showMenu(e.currentTarget, typeItems((t) => insertAt(i + 1, t))) }, '＋'),
+       h('button', { title: 'Options', onclick: (e) => showMenu(e.currentTarget, [
+@@ -288,9 +346,9 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
+           if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
+             e.preventDefault(); const nb = { id: rid(), type: ['bullet', 'todo'].includes(b.type) && b.text ? b.type : 'text', text: '' }; blocks.splice(i + 1, 0, nb); changed(); draw(nb.id);
+           } else if (e.key === 'Backspace' && !ta.value && blocks.length > 1) {
+-            e.preventDefault(); blocks.splice(i, 1); changed(); draw(blocks[Math.max(0, i - 1)].id, true);
+-          } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && i > 0) { e.preventDefault(); focusBlock(blocks[i - 1].id, true); }
+-          else if (e.key === 'ArrowDown' && ta.selectionEnd === ta.value.length && i < blocks.length - 1) { e.preventDefault(); focusBlock(blocks[i + 1].id); }
++            e.preventDefault(); blocks.splice(i, 1); changed(); draw(blocks[Math.max(0, i - 1)]?.id, true);
++          } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && i > 0) { e.preventDefault(); focusBlock(blocks[i - 1]?.id, true); }
++          else if (e.key === 'ArrowDown' && ta.selectionEnd === ta.value.length && i < blocks.length - 1) { e.preventDefault(); focusBlock(blocks[i + 1]?.id); }
+         });
+         const inner = [];
+         if (b.type === 'todo') inner.push(h('input', { type: 'checkbox', checked: !!b.done, onchange: (e) => { b.done = e.target.checked; changed(); draw(); } }));
+diff --git a/public/style.css b/public/style.css
+index b2717cd..7542f90 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -151,3 +151,7 @@ dialog{max-width:480px}
+ .notice{max-width:560px;margin:12vh auto;padding:0 22px;font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.55}
+ .slogan{font-style:italic;color:var(--acc);font-weight:500;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+ @media(max-width:760px){.top{flex-wrap:wrap;row-gap:2px}.top .slogan{order:9;flex-basis:100%;text-align:center;font-size:13px}}
++.evidence{font-size:13px;line-height:1.55;overflow-wrap:anywhere;border-left:3px solid var(--acc);padding-left:10px}
++.hero .evidence{margin-top:16px}
++.dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
++.dgrid .half{min-width:0}
