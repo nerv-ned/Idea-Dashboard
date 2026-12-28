@@ -92,7 +92,7 @@ async function route() {
   try { const me = await api('GET', '/api/me'); ME = me.user; INVITE = me.inviteRequired; } catch { }
   try { SLOGANS = await api('GET', '/api/slogans'); } catch { }
   const parts = location.hash.replace(/^#\/?/, '').split('/');
-  window.onbeforeunload = null; window.__saveNow = null;
+  window.onbeforeunload = null; window.__saveNow = null; window.__page = null;
   if (parts[0] === 's' && parts[1]) return viewSite(parts[1], parts[2]);
   if (!ME) return viewAuth();
   return viewHome();
@@ -128,6 +128,42 @@ async function accessKey() {
     document.body.append(dlg);
     dlg.showModal();
   } catch (e) { toast(e.message); }
+}
+
+// ---------- copy the whole idea as plain text ----------
+const PREFIX = { h1: '# ', h2: '## ', h3: '### ', bullet: '- ', quote: '> ' };
+function blockText(b) {
+  if (!b) return null;
+  if (b.type === 'divider') return '---';
+  if (b.type === 'table' && Array.isArray(b.rows)) return b.rows.map((r) => [].concat(r).join('\t')).join('\n');
+  if (b.type === 'image') return b.caption ? `[Image: ${b.caption}]` : '[Image]';
+  if (b.type === 'file') return `[File: ${b.name}]`;
+  if (typeof b.text !== 'string') return null;
+  return (b.type === 'todo' ? (b.done ? '[x] ' : '[ ] ') : PREFIX[b.type] || '') + b.text;
+}
+async function ideaText(site, pages) {
+  const out = [site.title];
+  if (site.description) out.push(site.description);
+  const e = site.evidence || {}, delta = e.vsHold == null ? null : `vs buy & hold: ${e.vsHold > 0 ? '+' : ''}${e.vsHold} pp`;
+  const facts = [EVIDENCE[e.kind], e.period, e.trades == null ? null : `${e.trades} trades`, e.costs == null ? null : e.costs ? 'costs included' : 'costs excluded', delta].filter(Boolean);
+  if (facts.length) out.push(facts.join(' · '));
+  const stats = STATS.filter(([k]) => site.stats?.[k]).map(([k, l]) => `${l}: ${site.stats[k]}`);
+  if (stats.length) out.push(stats.join(' · '));
+  for (const p of pages) {
+    // the open page comes from the editor, so text typed a moment ago is included
+    const page = window.__page?.id === p.id ? window.__page.get() : await api('GET', `/api/pages/${p.id}`);
+    out.push('', `== ${page.title || 'Untitled'} ==`, ...page.blocks.map(blockText).filter((t) => t !== null));
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return toast('All text copied ✓'); } catch { /* plain http: no clipboard API */ }
+  const area = h('textarea', { class: 'copyarea', readonly: true, rows: 14 });
+  area.value = text;
+  const dlg = h('dialog', {}, h('h3', {}, 'Copy text'), area, h('div', { class: 'row' }, h('button', { onclick: () => dlg.close() }, 'Close')));
+  dlg.onclose = () => dlg.remove();
+  document.body.append(dlg); dlg.showModal(); area.select();
+  if (document.execCommand('copy')) { dlg.close(); toast('All text copied ✓'); } else toast('Press Ctrl+C to copy');
 }
 
 function topbar(extra) {
@@ -249,6 +285,7 @@ async function viewSite(siteId, pageId) {
     h('div', { class: 'hact' },
       edit ? h('button', { onclick: async () => { const r = await detailsDialog(site); if (r) { await api('PATCH', `/api/sites/${siteId}`, packDetails(r)); route(); } } }, '✏️ Edit details & stats') : null,
       h('button', { onclick: () => { navigator.clipboard?.writeText(location.href.split('#')[0] + '#/s/' + siteId); toast('Link copied'); } }, '🔗 Copy link'),
+      h('button', { onclick: async () => { try { await copyText(await ideaText(site, pages)); } catch (e) { toast('Copy failed: ' + e.message); } } }, '📋 Copy all text'),
       edit ? h('button', { class: 'danger', onclick: async () => { if (confirm(`Delete "${site.title}" with all its pages and files?`)) { await api('DELETE', `/api/sites/${siteId}`); location.hash = '#/'; } } }, 'Delete') : null),
     evidenceSummary(site.evidence),
     statTiles(site.stats, true));
@@ -283,6 +320,7 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
   const page = await api('GET', `/api/pages/${pageId}`), edit = page.editable;
   let blocks = page.blocks, title = page.title, icon = page.icon;
   const legacy = new Set((page.legacy || []).map(i => blocks[i]));
+  window.__page = { id: pageId, get: () => ({ title, blocks }) };
   const status = h('div', { class: 'status' }, edit ? 'All changes saved' : '');
   const save = debounce(async () => {
     try { await api('PUT', `/api/pages/${pageId}`, { title, icon, blocks }); status.textContent = 'All changes saved'; window.onbeforeunload = null; }

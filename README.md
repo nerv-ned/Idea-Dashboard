@@ -11,6 +11,7 @@ No npm dependencies. One container, data in one folder (SQLite + uploads).
 - Type `/` in an empty block for the block menu; drag/drop or paste images and files onto a page
 - Per-site visibility: all friends / private (owner and admin can view and edit) / anyone with the link
 - Autosave
+- **Copy all text** button on every idea: title, facts and all pages as plain text
 - Random slogans in the header: one per line in `slogans.txt` (on the NAS: `data/slogans.txt`), picked at random on every page change
 
 ## Install on QNAP (Container Station)

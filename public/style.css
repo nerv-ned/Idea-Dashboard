@@ -155,3 +155,4 @@ dialog{max-width:480px}
 .hero .evidence{margin-top:16px}
 .dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .dgrid .half{min-width:0}
+.copyarea{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:8px}
