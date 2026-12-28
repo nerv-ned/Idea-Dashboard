@@ -151,3 +151,7 @@ dialog{max-width:480px}
 .notice{max-width:560px;margin:12vh auto;padding:0 22px;font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.55}
 .slogan{font-style:italic;color:var(--acc);font-weight:500;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 @media(max-width:760px){.top{flex-wrap:wrap;row-gap:2px}.top .slogan{order:9;flex-basis:100%;text-align:center;font-size:13px}}
+.evidence{font-size:13px;line-height:1.55;overflow-wrap:anywhere;border-left:3px solid var(--acc);padding-left:10px}
+.hero .evidence{margin-top:16px}
+.dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dgrid .half{min-width:0}
