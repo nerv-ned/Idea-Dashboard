@@ -156,3 +156,14 @@ dialog{max-width:480px}
 .dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .dgrid .half{min-width:0}
 .copyarea{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px;background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:8px}
+
+/* wide editor, wrapping table cells, clickable space under the content */
+.wrap.narrow{max-width:1400px}
+.tbl table{width:100%}
+.tbl td{vertical-align:top}
+.tbl .cell{padding:6px 10px;min-width:64px;min-height:1.55em;max-width:420px;white-space:pre-wrap;overflow-wrap:break-word;outline:none}
+.tbl .cell:focus{box-shadow:inset 0 0 0 2px var(--acc)}
+.tbl tr.hd .cell{font-weight:650}.tbl tr.hd td{background:var(--bg2)}
+.tbl td.v{white-space:pre-wrap;max-width:420px}
+.tail{height:72px;cursor:text}
+textarea.tx::placeholder{color:transparent}textarea.tx:focus::placeholder{color:var(--mute)}

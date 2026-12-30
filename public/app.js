@@ -295,14 +295,14 @@ async function viewSite(siteId, pageId) {
   const drawAtt = () => {
     const imgs = files.filter((f) => IMG_RE.test(f.mime)), others = files.filter((f) => !IMG_RE.test(f.mime));
     const del = (f) => edit ? h('button', { class: 'xdel', title: 'Delete file', onclick: async (e) => { e.preventDefault(); e.stopPropagation(); if (!confirm(`Delete ${f.name}?`)) return; await api('DELETE', `/api/files/${f.id}`); await refreshFiles(); } }, '✕') : null;
-    attBox.replaceChildren(
+    attBox.replaceChildren(...[
       h('div', { class: 'atth' }, h('h2', {}, `Files & images`, h('span', { class: 'tag' }, files.length)),
         edit ? h('button', { class: 'primary', onclick: () => pickFiles('', (fs) => uploadMany(siteId, fs).then(refreshFiles)) }, '⬆ Upload files') : null),
       edit ? h('div', { class: 'dz', onclick: () => pickFiles('', (fs) => uploadMany(siteId, fs).then(refreshFiles)) }, 'Drop EA files, .set files, reports or screenshots here — or click to choose') : null,
       !files.length && !edit ? h('div', { class: 'mute' }, 'No files attached.') : null,
       imgs.length ? h('div', { class: 'thumbs' }, imgs.map((f) => h('a', { class: 'thumb', href: `/files/${f.id}`, target: '_blank', title: f.name }, h('img', { src: `/files/${f.id}`, loading: 'lazy', alt: f.name }), h('div', { class: 'tn' }, f.name), del(f)))) : null,
       others.length ? h('div', { class: 'flist' }, others.map((f) => h('div', { class: 'frow' }, h('div', { class: 'fi' }, fileIcon(f.name, f.mime)), h('div', { class: 'fm' }, h('div', { class: 'fn' }, f.name), h('div', { class: 'mute' }, fmtSize(f.size) + ' · ' + new Date(f.created).toLocaleDateString())),
-        h('a', { class: 'dlbtn', href: `/files/${f.id}?dl=1`, download: f.name }, '⬇ Download'), del(f)))) : null);
+        h('a', { class: 'dlbtn', href: `/files/${f.id}?dl=1`, download: f.name }, '⬇ Download'), del(f)))) : null].filter(Boolean));
   };
   const refreshFiles = async () => { files = (await api('GET', `/api/sites/${siteId}`)).files; drawAtt(); };
   drawAtt();
@@ -374,15 +374,22 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
         body = h('div', { class: 'vtext' }, b.type === 'todo' ? [h('input', { type: 'checkbox', disabled: true, checked: !!b.done }), ' '] : null, b.type === 'code' ? b.text : linkify(b.text));
         if (b.type === 'bullet') body = h('div', { class: 'body' }, h('div', { class: 'vtext' }, linkify(b.text)));
       } else {
-        const ta = h('textarea', { class: 'tx', rows: 1, 'data-id': b.id, placeholder: i === 0 && blocks.length === 1 ? "Write something, or type '/' for blocks…" : '', spellcheck: b.type !== 'code' });
+        const ta = h('textarea', { class: 'tx', rows: 1, 'data-id': b.id, placeholder: "Write something, or type '/' for blocks…", spellcheck: b.type !== 'code' });
         ta.value = b.text; requestAnimationFrame(() => grow(ta));
         ta.addEventListener('input', () => {
           b.text = ta.value; grow(ta); changed();
           if (ta.value === '/') showMenu(ta, typeItems((t) => { ta.value = ''; b.text = ''; if (TEXTY.has(t)) { b.type = t; changed(); draw(b.id); } else { blocks.splice(i, 1, { id: b.id, type: 'text', text: '' }); insertAt(i, t); } }));
         });
         ta.addEventListener('keydown', (e) => {
+          const from = ta.selectionStart, to = ta.selectionEnd, prev = blocks[i - 1];
           if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
-            e.preventDefault(); const nb = { id: rid(), type: ['bullet', 'todo'].includes(b.type) && b.text ? b.type : 'text', text: '' }; blocks.splice(i + 1, 0, nb); changed(); draw(nb.id);
+            e.preventDefault();
+            const nb = { id: rid(), type: ['bullet', 'todo'].includes(b.type) && b.text ? b.type : 'text', text: '' };
+            if (nb.type === 'todo') nb.done = false;
+            if (from === 0 && to === 0 && ta.value) { blocks.splice(i, 0, nb); changed(); draw(b.id); } // push this line down
+            else { nb.text = ta.value.slice(to); b.text = ta.value.slice(0, from); blocks.splice(i + 1, 0, nb); changed(); draw(nb.id); }
+          } else if (e.key === 'Backspace' && from === 0 && to === 0 && ta.value && prev && !legacy.has(prev) && TEXTY.has(prev.type)) {
+            e.preventDefault(); const at = prev.text.length; prev.text += ta.value; blocks.splice(i, 1); changed(); draw(prev.id); focusBlock(prev.id, at);
           } else if (e.key === 'Backspace' && !ta.value && blocks.length > 1) {
             e.preventDefault(); blocks.splice(i, 1); changed(); draw(blocks[Math.max(0, i - 1)]?.id, true);
           } else if (e.key === 'ArrowUp' && ta.selectionStart === 0 && i > 0) { e.preventDefault(); focusBlock(blocks[i - 1]?.id, true); }
@@ -407,15 +414,29 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
     return h('div', { class: `blk t-${b.type}${b.done ? ' done' : ''}`, 'data-bid': b.id }, ctl, body);
   }
 
+  function cell(b, ri, ci, value) {
+    const el = h('div', { class: 'cell', 'data-r': ri, 'data-c': ci }, value);
+    try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
+    el.addEventListener('input', () => { b.rows[ri][ci] = el.textContent; changed(); });
+    el.addEventListener('keydown', (e) => { // Enter jumps to the cell below, like in a spreadsheet
+      if (e.key !== 'Enter' || e.shiftKey) return;
+      e.preventDefault(); el.closest('table').querySelector(`[data-r="${ri + 1}"][data-c="${ci}"]`)?.focus();
+    });
+    el.addEventListener('paste', (e) => {
+      const t = e.clipboardData.getData('text');
+      e.preventDefault();
+      if (!/[\t\n]/.test(t.trim())) return void document.execCommand('insertText', false, t.trim());
+      const grid = t.trim().split(/\r?\n/).map((l) => l.split('\t')); const w = Math.max(...grid.map((g) => g.length));
+      b.rows = grid.map((g) => Array.from({ length: w }, (_, k) => g[k] ?? '')); changed(); draw();
+    });
+    return el;
+  }
+
   function tableEditor(b) {
     const rows = b.rows, num = (s) => /^[+-]?[\d\s.,]+%?$/.test(s) && /\d/.test(s);
     const colorize = (s) => num(s) && /^[+-]/.test(s.trim()) ? (s.trim()[0] === '-' ? 'neg' : 'pos') : '';
     const tbl = h('table', {}, rows.map((r, ri) => h('tr', { class: ri === 0 ? 'hd' : '' }, r.map((c, ci) => edit
-      ? h('td', {}, h('input', { value: c, oninput: (e) => { rows[ri][ci] = e.target.value; changed(); }, onpaste: (e) => {
-        const t = e.clipboardData.getData('text'); if (!/[\t\n]/.test(t.trim())) return;
-        e.preventDefault(); const grid = t.trim().split(/\r?\n/).map((l) => l.split('\t')); const w = Math.max(...grid.map((g) => g.length));
-        b.rows = grid.map((g) => Array.from({ length: w }, (_, k) => g[k] ?? '')); changed(); draw();
-      } }))
+      ? h('td', {}, cell(b, ri, ci, c))
       : h('td', { class: 'v ' + colorize(c) }, c)))));
     const tools = edit ? h('div', { class: 'tb' }, h('button', { onclick: () => { rows.push(rows[0].map(() => '')); changed(); draw(); } }, '+ Row'), h('button', { onclick: () => { rows.forEach((r) => r.push('')); changed(); draw(); } }, '+ Column'),
       h('button', { onclick: () => { if (rows.length > 1) { rows.pop(); changed(); draw(); } } }, '− Row'), h('button', { onclick: () => { if (rows[0].length > 1) { rows.forEach((r) => r.pop()); changed(); draw(); } } }, '− Column'),
@@ -423,14 +444,20 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
     return h('div', { class: 'tbl' }, tbl, tools);
   }
 
-  function focusBlock(id, end) { const ta = list.querySelector(`textarea[data-id="${id}"]`); if (ta) { ta.focus(); const p = end ? ta.value.length : 0; ta.setSelectionRange(p, p); } }
+  function focusBlock(id, end) { const ta = list.querySelector(`textarea[data-id="${id}"]`); if (ta) { ta.focus(); const p = typeof end === 'number' ? end : end ? ta.value.length : 0; ta.setSelectionRange(p, p); } }
   function draw(focusId, end) {
     const y = scrollY; list.replaceChildren(...blocks.map(renderBlock)); scrollTo(0, y);
     list.querySelectorAll('textarea.tx').forEach(grow);
     if (focusId) focusBlock(focusId, end);
   }
 
-  const titleEl = edit ? h('input', { class: 'ptitle', value: title, placeholder: 'Untitled', oninput: (e) => { title = e.target.value; changed(); } }) : h('h1', { class: 'ptitle' }, title);
+  const newLine = (i) => { const nb = { id: rid(), type: 'text', text: '' }; blocks.splice(i, 0, nb); changed(); draw(nb.id); };
+  const isEmptyLine = (b) => b && !legacy.has(b) && b.type === 'text' && !b.text;
+  const tail = edit ? h('div', { class: 'tail', title: 'Click to write here', onclick: () => { const last = blocks[blocks.length - 1]; if (isEmptyLine(last)) focusBlock(last.id); else newLine(blocks.length); } }) : null;
+  const titleEl = edit ? h('input', { class: 'ptitle', value: title, placeholder: 'Untitled', oninput: (e) => { title = e.target.value; changed(); }, onkeydown: (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault(); if (isEmptyLine(blocks[0])) focusBlock(blocks[0].id); else newLine(0);
+  } }) : h('h1', { class: 'ptitle' }, title);
   const iconEl = h('button', { class: 'picon', disabled: !edit, onclick: async () => { const r = await dialog('Page icon', [{ name: 'icon', label: 'Icon', value: icon, emoji: true }]); if (r) { icon = r.icon; iconEl.textContent = icon; changed(); } } }, icon);
   const delPage = edit && pageCount > 1 ? h('button', { class: 'ghost danger', onclick: async () => { if (confirm('Delete this page?')) { window.__saveNow = null; await api('DELETE', `/api/pages/${pageId}`); location.hash = `#/s/${siteId}`; route(); } } }, 'Delete page') : null;
   const addRow = edit ? h('div', { class: 'addrow' },
@@ -439,7 +466,7 @@ async function renderPage(main, siteId, pageId, pageCount, onFilesChanged) {
     h('button', { onclick: () => insertAt(blocks.length, 'image') }, '🖼 Image'),
     h('button', { onclick: () => insertAt(blocks.length, 'file') }, '📎 Upload file'),
     h('button', { onclick: (e) => showMenu(e.currentTarget, typeItems((t) => insertAt(blocks.length, t))) }, 'More…'), delPage) : null;
-  const pageEl = h('div', { class: 'page' }, iconEl, titleEl, status, h('div', { style: 'height:14px' }), list, addRow,
+  const pageEl = h('div', { class: 'page' }, iconEl, titleEl, status, h('div', { style: 'height:14px' }), list, tail, addRow,
     edit ? h('div', { class: 'mute', style: 'margin-top:24px' }, 'Drop or paste images / files anywhere on this page to upload them.') : null);
   main.replaceChildren(pageEl);
   draw();
